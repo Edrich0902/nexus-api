@@ -138,12 +138,17 @@ return [
         'connect_timeout' => (int) env('GEMINI_CONNECT_TIMEOUT', 8),
         'budget_timezone' => env('GEMINI_BUDGET_TZ', 'UTC'),
         'queue' => env('GEMINI_QUEUE', 'default'),
-        // Preferred order: high-RPD Gemma first, Flash Lite as fallback.
+        // Seconds to skip a model after it times out or returns 5xx, so later
+        // jobs do not each wait out the same stalled model.
+        'unhealthy_cooldown' => (int) env('GEMINI_UNHEALTHY_COOLDOWN', 300),
+        // Preferred order: Flash Lite answers a full label analysis in seconds;
+        // hosted Gemma 4 thinks slowly (30s+ for a one-line prompt) and often 503s
+        // on images, so it is the high-RPD fallback rather than the first try.
         'cascade' => array_values(array_filter(array_map(
             'trim',
             explode(',', (string) env(
                 'GEMINI_CASCADE',
-                'gemma-4-31b-it,gemma-4-26b-a4b-it,gemini-3.5-flash-lite,gemini-3.1-flash-lite',
+                'gemini-3.5-flash-lite,gemini-3.1-flash-lite,gemma-4-31b-it,gemma-4-26b-a4b-it',
             )),
         ))),
         'models' => [

@@ -42,21 +42,25 @@ class GeminiModelRouter
         foreach ($models as $model) {
             if ($this->isCoolingDown($model)) {
                 $earliestRetry = min($earliestRetry, max(1, $this->cooldownRemaining($model)));
+
                 continue;
             }
 
             if (! $this->hasDailyBudget($model)) {
                 $earliestRetry = min($earliestRetry, $this->budget->secondsUntilResetInTimezone($this->timezone()));
+
                 continue;
             }
 
             if (! $this->rateGate->tryAcquire($model->budgetProviderKey(), $model->rpm, 60)) {
                 $earliestRetry = min($earliestRetry, 60);
+
                 continue;
             }
 
             if (! $this->budget->reserveWithDailyLimit($model->budgetProviderKey(), $model->rpd, $model->rpd)) {
                 $earliestRetry = min($earliestRetry, $this->budget->secondsUntilResetInTimezone($this->timezone()));
+
                 continue;
             }
 
@@ -149,6 +153,7 @@ class GeminiModelRouter
                 $generationConfig,
             );
         } catch (GeminiException $e) {
+            $this->setCooldown($model, $this->unhealthyCooldown());
             Log::info('gemini.fallback', [
                 'from' => $model->id,
                 'reason' => 'connection',
@@ -187,6 +192,7 @@ class GeminiModelRouter
         }
 
         if ($status >= 500) {
+            $this->setCooldown($model, $this->unhealthyCooldown());
             Log::info('gemini.fallback', [
                 'from' => $model->id,
                 'reason' => '5xx',
@@ -312,6 +318,11 @@ class GeminiModelRouter
         );
 
         return $used < $model->rpd;
+    }
+
+    private function unhealthyCooldown(): int
+    {
+        return max(1, (int) config('services.gemini.unhealthy_cooldown', 300));
     }
 
     private function timezone(): string

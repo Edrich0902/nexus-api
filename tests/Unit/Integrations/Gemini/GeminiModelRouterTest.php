@@ -96,6 +96,28 @@ class GeminiModelRouterTest extends TestCase
         $this->assertSame('gemini-3.1-flash-lite', $result->modelId);
     }
 
+    public function test_skips_a_model_that_just_failed_with_a_server_error(): void
+    {
+        $calls = [];
+        Http::fake(function (Request $request) use (&$calls) {
+            $model = $request->data()['model'] ?? '';
+            $calls[] = $model;
+            if ($model === 'gemma-4-31b-it') {
+                return Http::response(['error' => ['message' => 'overloaded']], 503);
+            }
+
+            return Http::response($this->interactionOk('{"ok":true}', 'gemini-3.1-flash-lite'));
+        });
+
+        $router = app(GeminiModelRouter::class);
+        $router->generateJson('first');
+        $result = $router->generateJson('second');
+
+        $this->assertSame('gemini-3.1-flash-lite', $result->modelId);
+        $this->assertSame(['gemma-4-31b-it', 'gemini-3.1-flash-lite', 'gemini-3.1-flash-lite'], $calls);
+        $this->assertNotNull($router->snapshot()['models'][0]['cooldown_until']);
+    }
+
     public function test_does_not_treat_success_json_mentioning_quota_as_rate_limit(): void
     {
         Http::fake([
