@@ -145,6 +145,11 @@ class NowService
                 $session->meeting?->location ?? $session->location,
             ])->filter()->unique()->implode(' · ') ?: null,
             'subject' => ['type' => 'f1_session', 'id' => $session->session_key],
+            'session' => [
+                'name' => $session->session_name,
+                'starts_at' => $session->date_start->toIso8601String(),
+                'ends_at' => $session->date_end?->toIso8601String(),
+            ],
             'actions' => [
                 ['label' => $live ? 'Follow session' : 'Session details', 'to' => '/f1/sessions/'.$session->session_key, 'kind' => 'primary'],
                 ['label' => 'Formula 1', 'to' => '/f1', 'kind' => 'secondary'],

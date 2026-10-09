@@ -234,6 +234,9 @@ class HubApiTest extends TestCase
             ->assertJsonPath('accent', 'Grand Prix')
             ->assertJsonPath('eyebrow', 'Race · 12:00')
             ->assertJsonPath('live', false)
+            ->assertJsonPath('session.name', 'Race')
+            ->assertJsonPath('session.starts_at', '2026-10-04T12:00:00+00:00')
+            ->assertJsonPath('session.ends_at', '2026-10-04T14:00:00+00:00')
             ->assertJsonPath('actions.0.to', '/f1/sessions/9900');
     }
 
