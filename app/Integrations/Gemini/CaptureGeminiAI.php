@@ -37,9 +37,31 @@ class CaptureGeminiAI
             ],
             systemInstruction: $this->systemInstruction(),
             requiresVision: true,
+            responseSchema: self::responseSchema(),
         );
 
         return [...$this->parse($result->text, $hint), 'model' => $result->modelId];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    public static function responseSchema(): array
+    {
+        $fields = [];
+        foreach (array_unique(array_merge(...array_values(self::FIELDS))) as $key) {
+            $fields[$key] = ['type' => [in_array($key, self::NUMERIC, true) ? 'number' : 'string', 'null']];
+        }
+
+        return [
+            'type' => 'object',
+            'properties' => [
+                'kind' => ['type' => 'string', 'enum' => self::KINDS],
+                'confidence' => ['type' => 'number', 'minimum' => 0, 'maximum' => 1],
+                'fields' => ['type' => 'object', 'properties' => $fields],
+            ],
+            'required' => ['kind', 'confidence', 'fields'],
+        ];
     }
 
     /**

@@ -111,6 +111,9 @@ return [
         // 2-3x density variants for the native app.
         'nexus_thumb_hd' => 'c_fill,g_auto,w_480,h_480,f_auto,q_auto',
         'nexus_card_hd' => 'c_fill,g_auto,w_960,h_640,f_auto,q_auto',
+        // What Gemini reads: whole label (no crop), small text legible, always JPEG
+        // so the declared mime_type matches whatever Cloudinary delivers.
+        'nexus_analysis' => 'c_limit,w_1024,h_1024,f_jpg,q_auto:good',
         'nexus_master' => 'c_limit,w_2048,q_auto:good',
         'nexus_master_avatar' => 'c_limit,w_1024,q_auto:good',
     ],

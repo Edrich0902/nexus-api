@@ -126,11 +126,55 @@ readonly class DrinkAnalysis
         ];
     }
 
+    /**
+     * JSON schema enforced through the Interactions API `response_format`, so
+     * replies parse first time instead of costing a repair request.
+     *
+     * @return array<string, mixed>
+     */
+    public static function responseSchema(): array
+    {
+        $text = ['type' => ['string', 'null']];
+        $number = ['type' => ['number', 'null']];
+        $integer = ['type' => ['integer', 'null']];
+        $list = ['type' => 'array', 'items' => ['type' => 'string']];
+        $object = static fn (array $properties): array => [
+            'type' => 'object',
+            'properties' => $properties,
+            'required' => array_keys($properties),
+        ];
+
+        return $object([
+            'schema_version' => ['type' => 'integer'],
+            'domain' => ['type' => 'string', 'enum' => self::DOMAINS],
+            'identity' => $object([
+                'name' => $text, 'producer' => $text, 'brand' => $text, 'category' => $text, 'style' => $text,
+                'vintage_or_age' => $text, 'region' => $text, 'country' => $text, 'abv' => $number, 'volume_ml' => $integer,
+            ]),
+            'sensory' => $object([
+                'appearance' => $text, 'aroma_notes' => $list, 'taste_notes' => $list, 'finish' => $text,
+                'body' => $text, 'sweetness' => $text, 'acidity' => $text, 'bitterness' => $text,
+                'bitterness_ibu' => $integer, 'tannin' => $text, 'carbonation' => $text, 'mouthfeel' => $text,
+                'smoke_peat' => $text,
+            ]),
+            'narrative' => $object([
+                'tasting_notes' => $text, 'characteristics' => $list, 'interesting_facts' => $list,
+                'serving_suggestions' => $text, 'food_pairings' => $list, 'glassware' => $text,
+                'serving_temp_c' => $object(['min' => $number, 'max' => $number]),
+            ]),
+            'meta' => $object([
+                'confidence' => ['type' => 'number', 'minimum' => 0, 'maximum' => 1],
+                'uncertainties' => $list,
+                'labels_detected' => $list,
+            ]),
+        ]);
+    }
+
     public static function schemaInstruction(): string
     {
         return <<<'JSON'
-Respond with a single JSON object only (no markdown) matching this shape exactly.
-All keys must be present. Use null for unknown scalars and [] for unknown arrays.
+Respond with a single JSON object matching the response schema.
+Use null for unknown scalars and [] for unknown arrays.
 
 QUALITY RULES (critical — do not be vague):
 1. sensory.aroma_notes: 5–10 concrete aroma descriptors the drinker would notice on the nose
@@ -150,29 +194,6 @@ QUALITY RULES (critical — do not be vague):
 7. narrative.food_pairings: 3–6 specific dishes (not just "meat").
 8. Prefer richness and usefulness over brevity. When style/region known, draw on typical sensory profile of that style
    and say so gently via uncertainties if you are inferring rather than reading the glass.
-
-Schema:
-{
-  "schema_version": 1,
-  "domain": "wine|beer|spirit",
-  "identity": {
-    "name": null, "producer": null, "brand": null, "category": null, "style": null,
-    "vintage_or_age": null, "region": null, "country": null, "abv": null, "volume_ml": null
-  },
-  "sensory": {
-    "appearance": null, "aroma_notes": [], "taste_notes": [], "finish": null,
-    "body": null, "sweetness": null, "acidity": null, "bitterness": null, "bitterness_ibu": null,
-    "tannin": null, "carbonation": null, "mouthfeel": null, "smoke_peat": null
-  },
-  "narrative": {
-    "tasting_notes": null, "characteristics": [], "interesting_facts": [],
-    "serving_suggestions": null, "food_pairings": [], "glassware": null,
-    "serving_temp_c": { "min": null, "max": null }
-  },
-  "meta": {
-    "confidence": 0, "uncertainties": [], "labels_detected": []
-  }
-}
 JSON;
     }
 

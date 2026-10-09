@@ -29,6 +29,15 @@ class DrinkAnalysisService
 
     public const STATUS_FAILED = 'failed';
 
+    /** Named Cloudinary transform Gemini reads labels from (config/media.php). */
+    public const ANALYSIS_TRANSFORM = 'nexus_analysis';
+
+    /**
+     * A pending analysis older than this is assumed lost (worker died) and may
+     * be queued again; younger ones are left to finish rather than duplicated.
+     */
+    public const PENDING_STALE_MINUTES = 10;
+
     public function __construct(
         private readonly WineGeminiAI $wineAi,
         private readonly BeerGeminiAI $beerAi,
@@ -48,6 +57,10 @@ class DrinkAnalysisService
 
         if (! $force && method_exists($record, 'isAnalysisComplete') && $record->isAnalysisComplete()) {
             return ['status' => self::STATUS_COMPLETE, 'model' => $record->fresh()];
+        }
+
+        if ($this->isInFlight($record)) {
+            return ['status' => self::STATUS_PENDING, 'model' => $record->fresh()];
         }
 
         $record->forceFill([
@@ -152,16 +165,20 @@ class DrinkAnalysisService
             default => [],
         };
 
+        $imageUrl = $this->resolveCoverImageUrl($record);
+
         return new AnalysisInput(
             fields: $fields,
             extraContext: $extraContext,
-            imageUrl: $this->resolveCoverImageUrl($record),
+            imageUrl: $imageUrl,
+            imageMimeType: $imageUrl === null ? null : $this->analysisImageMime($imageUrl),
         );
     }
 
     /**
-     * Public image URL for Gemini remote fetch. Prefer Cloudinary card transform
-     * so the model loads a compact label crop rather than the 2k master.
+     * Public image URL for Gemini remote fetch: the uncropped ~1k analysis
+     * transform rather than the 2k master or the 3:2 card crop (which cut
+     * bottle labels and made small print like ABV unreadable).
      */
     private function resolveCoverImageUrl(Model $record): ?string
     {
@@ -184,12 +201,33 @@ class DrinkAnalysisService
 
         $rewritten = preg_replace(
             '#(/image/upload/)(?:t_[^/]+/)?#',
-            '$1t_nexus_card/',
+            '$1t_'.self::ANALYSIS_TRANSFORM.'/',
             $url,
             1,
         );
 
         return is_string($rewritten) && $rewritten !== '' ? $rewritten : $url;
+    }
+
+    /**
+     * The analysis transform always delivers JPEG; other URLs keep the caller's
+     * best guess.
+     */
+    public function analysisImageMime(string $analysisUrl, string $fallback = 'image/jpeg'): string
+    {
+        return str_contains($analysisUrl, '/t_'.self::ANALYSIS_TRANSFORM.'/') ? 'image/jpeg' : $fallback;
+    }
+
+    private function isInFlight(Model $record): bool
+    {
+        if ($record->getAttribute('analysis_status') !== self::STATUS_PENDING) {
+            return false;
+        }
+
+        $since = $record->getAttribute('updated_at');
+
+        return $since instanceof \DateTimeInterface
+            && $since > now()->subMinutes(self::PENDING_STALE_MINUTES);
     }
 
     private function aiFor(string $type): BaseGeminiAI

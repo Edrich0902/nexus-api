@@ -11,6 +11,7 @@ readonly class GeminiModelDefinition
         public int $rpd,
         public bool $supportsVision,
         public int $priority,
+        public ?string $thinkingLevel = null,
     ) {}
 
     public function budgetProviderKey(): string

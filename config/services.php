@@ -141,29 +141,19 @@ return [
         // Seconds to skip a model after it times out or returns 5xx, so later
         // jobs do not each wait out the same stalled model.
         'unhealthy_cooldown' => (int) env('GEMINI_UNHEALTHY_COOLDOWN', 300),
-        // Preferred order: Flash Lite answers a full label analysis in seconds;
-        // hosted Gemma 4 thinks slowly (30s+ for a one-line prompt) and often 503s
-        // on images, so it is the high-RPD fallback rather than the first try.
+        // Free-tier order: the two Flash Lite models answer a label analysis in
+        // ~5s with 500 RPD each; 3.8 Flash (~20 RPD, ~15s) is the last resort.
+        // Hosted Gemma 4 was dropped: 30s+ per call and frequent 503s on images.
         'cascade' => array_values(array_filter(array_map(
             'trim',
             explode(',', (string) env(
                 'GEMINI_CASCADE',
-                'gemini-3.5-flash-lite,gemini-3.1-flash-lite,gemma-4-31b-it,gemma-4-26b-a4b-it',
+                'gemini-3.5-flash-lite,gemini-3.1-flash-lite,gemini-3.8-flash',
             )),
         ))),
+        // rpm/rpd mirror the project's free-tier limits in AI Studio so the
+        // router moves on before Google starts returning 429s.
         'models' => [
-            'gemma-4-31b-it' => [
-                'label' => 'Gemma 4 31B',
-                'rpm' => 30,
-                'rpd' => 14400,
-                'supports_vision' => true,
-            ],
-            'gemma-4-26b-a4b-it' => [
-                'label' => 'Gemma 4 26B',
-                'rpm' => 30,
-                'rpd' => 14400,
-                'supports_vision' => true,
-            ],
             'gemini-3.5-flash-lite' => [
                 'label' => 'Gemini 3.5 Flash Lite',
                 'rpm' => 15,
@@ -176,7 +166,19 @@ return [
                 'rpd' => 500,
                 'supports_vision' => true,
             ],
+            'gemini-3.8-flash' => [
+                'label' => 'Gemini 3.8 Flash',
+                'rpm' => 5,
+                'rpd' => 20,
+                'supports_vision' => true,
+                // Rejects 'minimal' with a 400; 'low' is its lightest level.
+                'thinking_level' => 'low',
+            ],
         ],
+        // Analysis is label reading + recall, not reasoning: keep thinking to a
+        // minimum for speed (3.8 Flash spent ~670 thought tokens / 15s by default).
+        // A model entry may set its own 'thinking_level' to override this.
+        'thinking_level' => env('GEMINI_THINKING_LEVEL', 'minimal'),
     ],
 
     'mealdb' => [

@@ -261,9 +261,11 @@ class MobileApiTest extends TestCase
         $this->mock(GeminiModelRouter::class, function (MockInterface $m) use ($text): void {
             $m->shouldReceive('generateJson')
                 ->once()
-                ->withArgs(fn ($input, $system, $vision) => is_array($input)
-                    && str_contains((string) $input[1]['uri'], '/t_nexus_card/')
-                    && $vision === true)
+                ->withArgs(fn ($input, $system, $vision, $config = [], $schema = null) => is_array($input)
+                    && str_contains((string) $input[1]['uri'], '/t_nexus_analysis/')
+                    && $input[1]['mime_type'] === 'image/jpeg'
+                    && $vision === true
+                    && ($schema['required'] ?? null) === ['kind', 'confidence', 'fields'])
                 ->andReturn(new GeminiGenerationResult($text, 'gemini-test'));
         });
     }

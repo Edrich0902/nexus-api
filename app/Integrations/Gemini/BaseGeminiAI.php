@@ -32,18 +32,20 @@ abstract class BaseGeminiAI
             input: $payload,
             systemInstruction: $system,
             requiresVision: $input->hasImage(),
+            responseSchema: DrinkAnalysis::responseSchema(),
         );
 
         try {
             return $this->parseResult($result->text, $result->modelId);
         } catch (GeminiException $e) {
-            // One repair pass through the same router.
+            // Schema-constrained output makes this rare; one repair pass if it happens.
             Log::info('gemini.repair', ['domain' => $this->domain(), 'model' => $result->modelId]);
             $repair = $this->router->generateJson(
-                input: "Your previous response was invalid JSON for the required schema. "
+                input: 'Your previous response was invalid JSON for the required schema. '
                     ."Fix it and return ONLY valid JSON.\n\nPrevious response:\n{$result->text}",
                 systemInstruction: $system,
                 requiresVision: false,
+                responseSchema: DrinkAnalysis::responseSchema(),
             );
 
             return $this->parseResult($repair->text, $repair->modelId);
@@ -68,7 +70,7 @@ abstract class BaseGeminiAI
             [
                 'type' => 'image',
                 'uri' => $input->imageUrl,
-                'mime_type' => $this->guessImageMime($input->imageUrl),
+                'mime_type' => $input->imageMimeType ?? $this->guessImageMime($input->imageUrl),
             ],
         ];
     }

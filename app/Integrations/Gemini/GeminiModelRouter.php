@@ -24,13 +24,22 @@ class GeminiModelRouter
 
     /**
      * @param  string|list<array<string, mixed>>  $input
+     * @param  array<string, mixed>  $generationConfig
+     * @param  array<string, mixed>|null  $responseSchema  JSON schema the reply must match
      */
     public function generateJson(
         string|array $input,
         ?string $systemInstruction = null,
         bool $requiresVision = false,
         array $generationConfig = [],
+        ?array $responseSchema = null,
     ): GeminiGenerationResult {
+        $responseFormat = $responseSchema === null ? null : [
+            'type' => 'text',
+            'mime_type' => 'application/json',
+            'schema' => $responseSchema,
+        ];
+
         $models = $this->models($requiresVision);
         if ($models === []) {
             throw new GeminiQuotaException('No Gemini models configured.');
@@ -65,7 +74,7 @@ class GeminiModelRouter
             }
 
             try {
-                $result = $this->attemptModel($model, $input, $systemInstruction, $generationConfig);
+                $result = $this->attemptModel($model, $input, $systemInstruction, $generationConfig, $responseFormat);
                 if ($result !== null) {
                     return $result;
                 }
@@ -138,19 +147,26 @@ class GeminiModelRouter
     /**
      * @param  string|list<array<string, mixed>>  $input
      * @param  array<string, mixed>  $generationConfig
+     * @param  array<string, mixed>|null  $responseFormat
      */
     private function attemptModel(
         GeminiModelDefinition $model,
         string|array $input,
         ?string $systemInstruction,
         array $generationConfig,
+        ?array $responseFormat,
     ): ?GeminiGenerationResult {
+        if ($model->thinkingLevel !== null) {
+            $generationConfig += ['thinking_level' => $model->thinkingLevel];
+        }
+
         try {
             $response = $this->client->createInteraction(
                 $model->id,
                 $input,
                 $systemInstruction,
                 $generationConfig,
+                $responseFormat,
             );
         } catch (GeminiException $e) {
             $this->setCooldown($model, $this->unhealthyCooldown());
@@ -303,6 +319,7 @@ class GeminiModelRouter
                 rpd: max(1, (int) ($def['rpd'] ?? 500)),
                 supportsVision: $supportsVision,
                 priority: $priority,
+                thinkingLevel: $this->thinkingLevel($def),
             );
         }
 
@@ -318,6 +335,16 @@ class GeminiModelRouter
         );
 
         return $used < $model->rpd;
+    }
+
+    /**
+     * @param  array<string, mixed>  $def
+     */
+    private function thinkingLevel(array $def): ?string
+    {
+        $level = $def['thinking_level'] ?? config('services.gemini.thinking_level');
+
+        return is_string($level) && $level !== '' ? $level : null;
     }
 
     private function unhealthyCooldown(): int

@@ -56,9 +56,10 @@ class CaptureService
     {
         $asset = $this->media->upload($user, $file, ['collection' => 'capture']);
 
+        $imageUrl = $this->analysis->analysisImageUrl((string) $asset->secure_url);
         $identification = $this->ai->identify(
-            $this->analysis->analysisImageUrl((string) $asset->secure_url),
-            $this->mimeFor($asset),
+            $imageUrl,
+            $this->analysis->analysisImageMime($imageUrl, $this->mimeFor($asset)),
             $hint,
         );
         unset($identification['model']);

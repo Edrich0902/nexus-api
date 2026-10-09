@@ -118,6 +118,36 @@ class GeminiModelRouterTest extends TestCase
         $this->assertNotNull($router->snapshot()['models'][0]['cooldown_until']);
     }
 
+    public function test_sends_schema_unstored_with_light_thinking_and_per_model_override(): void
+    {
+        $models = config('services.gemini.models');
+        $models['gemini-3.1-flash-lite']['thinking_level'] = 'low';
+        config(['services.gemini.thinking_level' => 'minimal', 'services.gemini.models' => $models]);
+        $sent = [];
+        Http::fake(function (Request $request) use (&$sent) {
+            $sent[] = $request->data();
+            if (($request->data()['model'] ?? '') === 'gemma-4-31b-it') {
+                return Http::response(['error' => ['message' => 'overloaded']], 503);
+            }
+
+            return Http::response($this->interactionOk('{"ok":true}', 'gemini-3.1-flash-lite'));
+        });
+
+        $schema = ['type' => 'object', 'properties' => ['ok' => ['type' => 'boolean']], 'required' => ['ok']];
+        app(GeminiModelRouter::class)->generateJson('hi', responseSchema: $schema);
+
+        $this->assertCount(2, $sent);
+        foreach ($sent as $payload) {
+            $this->assertFalse($payload['store']);
+            $this->assertSame(
+                ['type' => 'text', 'mime_type' => 'application/json', 'schema' => $schema],
+                $payload['response_format'],
+            );
+        }
+        $this->assertSame('minimal', $sent[0]['generation_config']['thinking_level']);
+        $this->assertSame('low', $sent[1]['generation_config']['thinking_level']);
+    }
+
     public function test_does_not_treat_success_json_mentioning_quota_as_rate_limit(): void
     {
         Http::fake([

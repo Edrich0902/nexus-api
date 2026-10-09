@@ -17,12 +17,14 @@ class GeminiClient
     /**
      * @param  string|list<array<string, mixed>>  $input  Plain text or multimodal content parts
      * @param  array<string, mixed>  $generationConfig  Snake_case Interaction generation_config
+     * @param  array<string, mixed>|null  $responseFormat  Structured output, e.g. JSON schema
      */
     public function createInteraction(
         string $modelId,
         string|array $input,
         ?string $systemInstruction = null,
         array $generationConfig = [],
+        ?array $responseFormat = null,
     ): Response {
         $apiKey = (string) config('services.gemini.api_key', '');
         if ($apiKey === '') {
@@ -37,6 +39,9 @@ class GeminiClient
         $payload = [
             'model' => $modelId,
             'input' => $input,
+            // Every call is one-shot; nothing chains via previous_interaction_id,
+            // so Google need not keep label photos or tasting notes.
+            'store' => false,
         ];
 
         if ($systemInstruction !== null && $systemInstruction !== '') {
@@ -45,6 +50,10 @@ class GeminiClient
 
         if ($generationConfig !== []) {
             $payload['generation_config'] = $generationConfig;
+        }
+
+        if ($responseFormat !== null) {
+            $payload['response_format'] = $responseFormat;
         }
 
         try {
@@ -109,6 +118,7 @@ class GeminiClient
             $content = $step['content'] ?? null;
             if (is_string($content) && $content !== '') {
                 $chunks[] = $content;
+
                 continue;
             }
             if (! is_array($content)) {
@@ -118,6 +128,7 @@ class GeminiClient
             foreach ($content as $part) {
                 if (is_string($part) && $part !== '') {
                     $chunks[] = $part;
+
                     continue;
                 }
                 if (! is_array($part)) {
