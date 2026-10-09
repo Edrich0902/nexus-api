@@ -39,7 +39,8 @@ class SyncSportsFixturesJob implements ShouldQueue
 
     public function handle(SportsSyncService $sync): void
     {
-        if ($this->offset === 0 && $this->chainRemaining && ! $this->claimSyncWave(self::WAVE_LOCK)) {
+        $startsWave = $this->offset === 0 && $this->chainRemaining;
+        if ($startsWave && ! $this->claimSyncWave(self::WAVE_LOCK)) {
             return;
         }
 
@@ -53,6 +54,7 @@ class SyncSportsFixturesJob implements ShouldQueue
 
         $ok = $this->runOrReleaseOnRateLimit(
             fn () => $sync->syncFixtures($chunkSize, $this->offset, rebuildHome: false),
+            $startsWave ? self::WAVE_LOCK : null,
         );
 
         if (! $ok) {

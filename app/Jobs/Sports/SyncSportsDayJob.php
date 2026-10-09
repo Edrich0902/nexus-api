@@ -53,12 +53,14 @@ class SyncSportsDayJob implements ShouldQueue
             return;
         }
 
-        if ($this->sportSlug === null && $this->chainRemaining && ! $this->claimSyncWave(self::WAVE_LOCK)) {
+        $startsWave = $this->sportSlug === null && $this->chainRemaining;
+        if ($startsWave && ! $this->claimSyncWave(self::WAVE_LOCK)) {
             return;
         }
 
         $ok = $this->runOrReleaseOnRateLimit(
             fn () => $sync->syncDay(null, $slug),
+            $startsWave ? self::WAVE_LOCK : null,
         );
 
         if (! $ok) {

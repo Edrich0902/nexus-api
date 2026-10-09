@@ -27,8 +27,11 @@ trait RunsLightSportsSync
      * Fail fast on upstream rate limits — never sleep in the worker.
      * Releases the job until the SportsDB window frees up (plus jitter so jobs
      * released together do not all wake into the same exhausted window).
+     *
+     * Pass the wave lock this job claimed so its retry can claim it again;
+     * otherwise the retry finds its own lock and silently skips the wave.
      */
-    protected function runOrReleaseOnRateLimit(callable $callback): bool
+    protected function runOrReleaseOnRateLimit(callable $callback, ?string $claimedWave = null): bool
     {
         try {
             $callback();
@@ -39,6 +42,9 @@ trait RunsLightSportsSync
                 throw $e;
             }
 
+            if ($claimedWave !== null) {
+                $this->releaseSyncWave($claimedWave);
+            }
             $this->release($this->rateLimitReleaseSeconds());
 
             return false;

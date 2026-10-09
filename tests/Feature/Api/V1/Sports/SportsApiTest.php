@@ -10,12 +10,14 @@ use App\Jobs\Sports\SyncSportsFixturesJob;
 use App\Jobs\Sports\SyncSportsLeaguesJob;
 use App\Models\Sports\SportsEvent;
 use App\Models\Sports\SportsLeague;
+use App\Models\Sports\SportsSyncRun;
 use App\Models\User;
 use App\Services\Sports\SportsHomeService;
 use App\Services\Sports\SportsSyncService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\RateLimiter;
 use Laravel\Sanctum\Sanctum;
 use Tests\TestCase;
 
@@ -58,6 +60,48 @@ class SportsApiTest extends TestCase
         $this->assertTrue($job->retryUntil() > now()->addMinutes(20));
         $this->assertSame(2, $job->maxExceptions);
         $this->assertObjectNotHasProperty('tries', $job);
+    }
+
+    public function test_a_rate_limited_wave_retry_still_runs_the_sync(): void
+    {
+        Http::fake(['*' => Http::response(['events' => null])]);
+        Bus::fake([SyncSportsFixturesJob::class, SyncSportsDayJob::class, RebuildSportsHomeSnapshotJob::class]);
+        config(['services.rate_limits.sportsdb' => ['max_attempts' => 20, 'decay_seconds' => 60, 'max_wait_seconds' => 0]]);
+        $gate = app(UpstreamRateGate::class);
+
+        foreach ([new SyncSportsFixturesJob, new SyncSportsDayJob] as $first) {
+            $gate->exhaust('sportsdb');
+            $first->withFakeQueueInteractions()->handle(app(SportsSyncService::class));
+            $first->assertReleased();
+            $sent = count(Http::recorded());
+
+            RateLimiter::clear('upstream-rate:sportsdb');
+            $retry = $first::class;
+            (new $retry)->handle(app(SportsSyncService::class));
+
+            $this->assertGreaterThan($sent, count(Http::recorded()), $retry.' retry skipped its own wave');
+        }
+    }
+
+    public function test_sync_all_skips_leagues_refreshed_today(): void
+    {
+        Bus::fake();
+        Sanctum::actingAs(User::factory()->create());
+        SportsSyncRun::query()->create([
+            'provider' => 'sportsdb',
+            'job' => 'leagues',
+            'status' => SportsSyncRun::STATUS_OK,
+            'calls_used' => 20,
+            'started_at' => now()->subHour(),
+            'finished_at' => now()->subHour(),
+        ]);
+
+        $this->postJson('/api/v1/sports/sync')->assertOk();
+
+        Bus::assertNotDispatched(SyncSportsLeaguesJob::class);
+        Bus::assertDispatched(SyncSportsFixturesJob::class);
+        Bus::assertDispatched(SyncSportsDayJob::class);
+        Bus::assertDispatched(SyncFootballStandingsJob::class);
     }
 
     public function test_status_requires_authentication(): void

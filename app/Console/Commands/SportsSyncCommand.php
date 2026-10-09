@@ -2,11 +2,7 @@
 
 namespace App\Console\Commands;
 
-use App\Jobs\Sports\RebuildSportsHomeSnapshotJob;
-use App\Jobs\Sports\SyncFootballStandingsJob;
-use App\Jobs\Sports\SyncSportsDayJob;
-use App\Jobs\Sports\SyncSportsFixturesJob;
-use App\Jobs\Sports\SyncSportsLeaguesJob;
+use App\Services\Sports\SportsSyncDispatcher;
 use Illuminate\Console\Command;
 
 class SportsSyncCommand extends Command
@@ -15,30 +11,17 @@ class SportsSyncCommand extends Command
 
     protected $description = 'Dispatch SportsDB sync jobs';
 
-    public function handle(): int
+    public function handle(SportsSyncDispatcher $dispatcher): int
     {
         $type = (string) $this->option('type');
 
-        $allowed = ['all', 'fixtures', 'day', 'standings', 'leagues', 'home'];
-        if (! in_array($type, $allowed, true)) {
-            $this->error('Invalid type. Use: '.implode(', ', $allowed));
+        if (! in_array($type, SportsSyncDispatcher::TYPES, true)) {
+            $this->error('Invalid type. Use: '.implode(', ', SportsSyncDispatcher::TYPES));
 
             return self::FAILURE;
         }
 
-        match ($type) {
-            'leagues' => SyncSportsLeaguesJob::dispatch(),
-            'fixtures' => SyncSportsFixturesJob::dispatch(),
-            'day' => SyncSportsDayJob::dispatch(),
-            'standings' => SyncFootballStandingsJob::dispatch(),
-            'home' => RebuildSportsHomeSnapshotJob::dispatch(),
-            default => tap(null, function (): void {
-                SyncSportsLeaguesJob::dispatch();
-                SyncSportsFixturesJob::dispatch();
-                SyncSportsDayJob::dispatch();
-                SyncFootballStandingsJob::dispatch();
-            }),
-        };
+        $dispatcher->dispatch($type);
 
         $this->info("Dispatched sports {$type} sync.");
 
