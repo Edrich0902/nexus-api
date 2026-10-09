@@ -14,6 +14,7 @@ use App\Models\Beer\BeerBeer;
 use App\Models\Cellar\CellarWine;
 use App\Models\Spirit\SpiritSpirit;
 use App\Models\User;
+use App\Services\Push\PushService;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
@@ -33,6 +34,7 @@ class DrinkAnalysisService
         private readonly BeerGeminiAI $beerAi,
         private readonly SpiritGeminiAI $spiritAi,
         private readonly DrinkAnalysisApplier $applier,
+        private readonly PushService $push,
     ) {}
 
     /**
@@ -82,8 +84,10 @@ class DrinkAnalysisService
         try {
             $analysis = $ai->analyse($input);
             $this->applier->apply($record, $analysis, $type, $input);
+            $fresh = $record->fresh() ?? $record;
+            $this->push->analysisFinished($fresh, $type);
 
-            return $record->fresh() ?? $record;
+            return $fresh;
         } catch (GeminiQuotaException $e) {
             $record->forceFill([
                 'analysis_status' => self::STATUS_PENDING,
@@ -172,7 +176,7 @@ class DrinkAnalysisService
         return $this->analysisImageUrl($url);
     }
 
-    private function analysisImageUrl(string $url): string
+    public function analysisImageUrl(string $url): string
     {
         if (! str_contains($url, 'res.cloudinary.com') || ! str_contains($url, '/image/upload/')) {
             return $url;

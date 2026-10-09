@@ -7,41 +7,51 @@ use App\Jobs\Github\SyncGithubReposJob;
 use App\Models\Github\GithubRepo;
 use App\Models\Integration\IntegrationConnection;
 use App\Models\User;
+use App\Services\Mobile\OAuthReturnRedirects;
 use Illuminate\Http\RedirectResponse;
 
 class GithubConnectionService
 {
     public function __construct(
         private readonly GithubIntegration $github,
+        private readonly OAuthReturnRedirects $returns,
     ) {}
 
     /**
      * @return array{url: string}
      */
-    public function connectUrl(User $user): array
+    public function connectUrl(User $user, ?string $returnTo = null): array
     {
+        $returnTo = $this->returns->validate($returnTo);
+        $url = $this->github->getAuthorizationUrl($user);
+        $this->returns->remember($url, $returnTo);
+
         return [
-            'url' => $this->github->getAuthorizationUrl($user),
+            'url' => $url,
         ];
     }
 
     public function handleCallback(string $code, string $state): RedirectResponse
     {
+        $returnTo = $this->returns->resolve($state);
         $connection = $this->github->handleCallback($code, $state);
 
         $this->dispatchInitialSync($connection->user);
 
-        return redirect()->away($this->successRedirectUrl());
+        return redirect()->away($returnTo !== null
+            ? $returnTo.'?'.http_build_query(['connected' => '1', 'provider' => 'github'])
+            : $this->successRedirectUrl());
     }
 
-    public function handleCallbackError(?string $error): RedirectResponse
+    public function handleCallbackError(?string $error, ?string $state = null): RedirectResponse
     {
         $query = http_build_query([
             'connected' => '0',
             'error' => $error ?: 'access_denied',
         ]);
+        $returnTo = $this->returns->resolve($state);
 
-        return redirect()->away($this->frontendGithubPath().'?'.$query);
+        return redirect()->away(($returnTo ?? $this->frontendGithubPath()).'?'.$query);
     }
 
     /**

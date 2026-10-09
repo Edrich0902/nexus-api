@@ -22,7 +22,29 @@ class LibraryMatchService
      */
     public function searchUpstream(string $query, int $limit = 20): array
     {
-        return $this->openLibrary->search($query, $limit);
+        return $this->openLibrary->search($this->normaliseQuery($query), $limit);
+    }
+
+    /**
+     * Barcode scans arrive as bare ISBNs; Open Library only matches those
+     * reliably through its isbn: field search.
+     */
+    public function normaliseQuery(string $query): string
+    {
+        $isbn = $this->isbn($query);
+
+        return $isbn !== null ? 'isbn:'.$isbn : trim($query);
+    }
+
+    public function isbn(string $query): ?string
+    {
+        $compact = strtoupper(preg_replace('/[\s-]+/', '', trim($query)) ?? '');
+
+        if (preg_match('/^(97[89]\d{10}|\d{9}[\dX])$/', $compact) !== 1) {
+            return null;
+        }
+
+        return $compact;
     }
 
     /**

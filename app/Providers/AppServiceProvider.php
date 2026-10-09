@@ -221,6 +221,22 @@ class AppServiceProvider extends ServiceProvider
         RateLimiter::for('media-unsplash', function (Request $request) {
             return Limit::perMinute(20)->by($request->user()?->id ?: $request->ip());
         });
+
+        RateLimiter::for('devices', function (Request $request) {
+            return Limit::perMinute(20)->by($request->user()?->id ?: $request->ip());
+        });
+
+        // Each identify is a Cloudinary upload + a Gemini vision call.
+        RateLimiter::for('capture-identify', function (Request $request) {
+            return [
+                Limit::perMinute(6)->by('capture:m:'.($request->user()?->id ?: $request->ip())),
+                Limit::perDay(150)->by('capture:d:'.($request->user()?->id ?: $request->ip())),
+            ];
+        });
+
+        RateLimiter::for('meta', function (Request $request) {
+            return Limit::perMinute(30)->by($request->ip());
+        });
     }
 
     private function configureHttps(): void

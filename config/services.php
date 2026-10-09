@@ -306,4 +306,35 @@ return [
         ],
     ],
 
+    /*
+     * Firebase Cloud Messaging (HTTP v1). FCM_CREDENTIALS is a path to the
+     * service account JSON, the JSON itself, or base64 of it. Unset = push off.
+     */
+    'fcm' => [
+        'project_id' => env('FCM_PROJECT_ID'),
+        'credentials' => env('FCM_CREDENTIALS'),
+        'queue' => env('PUSH_QUEUE', 'default'),
+    ],
+
+    /*
+     * Native app (nexus-mobile). OAuth flows started from the app may only
+     * return to these exact URL prefixes.
+     */
+    'mobile' => [
+        'oauth_return_allowlist' => array_values(array_filter(array_map(
+            'trim',
+            explode(',', (string) env('MOBILE_OAUTH_RETURN_ALLOWLIST', 'nexus://oauth')),
+        ))),
+        'min_version' => [
+            'ios' => env('MOBILE_MIN_VERSION_IOS', '1.0.0'),
+            'android' => env('MOBILE_MIN_VERSION_ANDROID', '1.0.0'),
+        ],
+        'latest_version' => env('MOBILE_LATEST_VERSION', '1.0.0'),
+        'features' => [
+            'capture' => (bool) env('MOBILE_FEATURE_CAPTURE', true),
+            'push' => (bool) env('MOBILE_FEATURE_PUSH', true),
+            'live_activities' => (bool) env('MOBILE_FEATURE_LIVE_ACTIVITIES', true),
+        ],
+    ],
+
 ];

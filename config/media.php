@@ -76,6 +76,11 @@ return [
             'max_bytes' => 10 * 1024 * 1024,
             'incoming_transformation' => 'nexus_master',
         ],
+        // Mobile capture photos; attached as the record cover on commit.
+        'capture' => [
+            'max_bytes' => 10 * 1024 * 1024,
+            'incoming_transformation' => 'nexus_master',
+        ],
     ],
 
     'default_max_bytes' => 10 * 1024 * 1024,
@@ -103,6 +108,9 @@ return [
         'nexus_card' => 'c_fill,g_auto,w_480,h_320,f_auto,q_auto',
         'nexus_hero' => 'c_limit,w_1280,f_auto,q_auto',
         'nexus_avatar' => 'c_fill,g_face,w_256,h_256,f_auto,q_auto',
+        // 2-3x density variants for the native app.
+        'nexus_thumb_hd' => 'c_fill,g_auto,w_480,h_480,f_auto,q_auto',
+        'nexus_card_hd' => 'c_fill,g_auto,w_960,h_640,f_auto,q_auto',
         'nexus_master' => 'c_limit,w_2048,q_auto:good',
         'nexus_master_avatar' => 'c_limit,w_1024,q_auto:good',
     ],
@@ -165,6 +173,11 @@ return [
             'collection' => 'mirror',
         ],
     ],
+
+    /*
+    | Delivery variants clients may request (published via /v1/meta).
+    */
+    'delivery_variants' => ['thumb', 'thumb_hd', 'card', 'card_hd', 'hero', 'avatar'],
 
     'usage_cache_seconds' => (int) env('MEDIA_USAGE_CACHE_SEC', 1800),
 
