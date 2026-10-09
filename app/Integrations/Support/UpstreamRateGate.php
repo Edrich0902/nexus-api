@@ -77,6 +77,14 @@ class UpstreamRateGate
         );
     }
 
+    /**
+     * Seconds until the provider's current window frees up (0 when not limited).
+     */
+    public function availableIn(string $provider): int
+    {
+        return max(0, RateLimiter::availableIn($this->key($provider)));
+    }
+
     public function remaining(string $provider, ?int $maxAttempts = null, ?int $decaySeconds = null): int
     {
         $config = $this->configFor($provider, $maxAttempts, $decaySeconds);

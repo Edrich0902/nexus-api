@@ -3,13 +3,30 @@
 namespace App\Jobs\Sports\Concerns;
 
 use App\Integrations\Exceptions\IntegrationException;
+use App\Integrations\Support\UpstreamRateGate;
+use DateTimeInterface;
 use Illuminate\Support\Facades\Cache;
 
 trait RunsLightSportsSync
 {
     /**
+     * Real failures (not rate-limit or overlap releases) before giving up.
+     */
+    public int $maxExceptions = 2;
+
+    /**
+     * Rate-limit and overlap releases are waiting, not failing, so they must not
+     * use up attempts: retry freely within this window instead of a $tries count.
+     */
+    public function retryUntil(): DateTimeInterface
+    {
+        return now()->addMinutes(max(5, (int) config('services.sportsdb.sync.retry_window_minutes', 30)));
+    }
+
+    /**
      * Fail fast on upstream rate limits — never sleep in the worker.
-     * Releases the job for a short cooldown so other queues stay responsive.
+     * Releases the job until the SportsDB window frees up (plus jitter so jobs
+     * released together do not all wake into the same exhausted window).
      */
     protected function runOrReleaseOnRateLimit(callable $callback): bool
     {
@@ -22,11 +39,20 @@ trait RunsLightSportsSync
                 throw $e;
             }
 
-            $seconds = max(15, (int) config('services.sportsdb.sync.rate_limit_release_seconds', 45));
-            $this->release($seconds);
+            $this->release($this->rateLimitReleaseSeconds());
 
             return false;
         }
+    }
+
+    protected function rateLimitReleaseSeconds(): int
+    {
+        $wait = app(UpstreamRateGate::class)->availableIn('sportsdb');
+        $base = $wait > 0
+            ? $wait + 1
+            : max(5, (int) config('services.sportsdb.sync.rate_limit_release_seconds', 45));
+
+        return $base + random_int(0, 10);
     }
 
     /**

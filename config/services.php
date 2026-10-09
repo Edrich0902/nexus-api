@@ -296,7 +296,10 @@ return [
         'sync' => [
             'fixture_chunk_size' => (int) env('SPORTSDB_FIXTURE_CHUNK', 1),
             'fixture_chain_delay_seconds' => (int) env('SPORTSDB_FIXTURE_CHAIN_DELAY', 1),
+            // Fallback release when the local gate has no window to wait out.
             'rate_limit_release_seconds' => (int) env('SPORTSDB_RATE_RELEASE', 45),
+            // How long a sync job keeps retrying through rate limits before failing.
+            'retry_window_minutes' => (int) env('SPORTSDB_RETRY_WINDOW', 30),
             'queue' => env('SPORTSDB_SYNC_QUEUE', 'default'),
             'max_next_events' => (int) env('SPORTSDB_MAX_NEXT_EVENTS', 10),
             'max_past_events' => (int) env('SPORTSDB_MAX_PAST_EVENTS', 10),

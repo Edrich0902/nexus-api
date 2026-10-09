@@ -13,8 +13,6 @@ class SyncSportsDayJob implements ShouldQueue
     use Queueable;
     use RunsLightSportsSync;
 
-    public int $tries = 3;
-
     public int $timeout = 30;
 
     private const WAVE_LOCK = 'sports:sync:day-wave';

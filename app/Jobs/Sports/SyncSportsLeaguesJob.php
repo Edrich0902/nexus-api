@@ -13,8 +13,6 @@ class SyncSportsLeaguesJob implements ShouldQueue
     use Queueable;
     use RunsLightSportsSync;
 
-    public int $tries = 2;
-
     public int $timeout = 60;
 
     public function __construct()

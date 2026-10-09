@@ -2,6 +2,9 @@
 
 namespace Tests\Feature\Api\V1\Sports;
 
+use App\Integrations\Support\UpstreamRateGate;
+use App\Jobs\Sports\RebuildSportsHomeSnapshotJob;
+use App\Jobs\Sports\SyncFootballStandingsJob;
 use App\Jobs\Sports\SyncSportsDayJob;
 use App\Jobs\Sports\SyncSportsFixturesJob;
 use App\Jobs\Sports\SyncSportsLeaguesJob;
@@ -32,6 +35,29 @@ class SportsApiTest extends TestCase
                 'decay_seconds' => 60,
             ],
         ]);
+    }
+
+    public function test_standings_waits_out_the_rate_limit_without_using_up_attempts(): void
+    {
+        Http::fake();
+        Bus::fake([RebuildSportsHomeSnapshotJob::class]);
+        config(['services.rate_limits.sportsdb' => ['max_attempts' => 20, 'decay_seconds' => 60, 'max_wait_seconds' => 0]]);
+        app(UpstreamRateGate::class)->exhaust('sportsdb');
+
+        $job = (new SyncFootballStandingsJob)->withFakeQueueInteractions();
+        $job->handle(app(SportsSyncService::class));
+
+        $job->assertReleased();
+        $job->assertNotFailed();
+        Http::assertNothingSent();
+        Bus::assertNotDispatched(RebuildSportsHomeSnapshotJob::class);
+
+        $delay = $job->job->releaseDelay;
+        $this->assertGreaterThanOrEqual(55, $delay, 'released before the window frees up');
+        $this->assertLessThanOrEqual(72, $delay);
+        $this->assertTrue($job->retryUntil() > now()->addMinutes(20));
+        $this->assertSame(2, $job->maxExceptions);
+        $this->assertObjectNotHasProperty('tries', $job);
     }
 
     public function test_status_requires_authentication(): void
