@@ -101,11 +101,9 @@ class F1OverviewService
     {
         $year ??= (int) now('UTC')->year;
 
-        $sessionKey = F1ChampionshipDriver::query()
-            ->where('year', $year)
-            ->max('session_key');
+        $sessionKey = F1ChampionshipDriver::latestSessionKeyForYear($year);
 
-        if (! $sessionKey) {
+        if ($sessionKey === null) {
             return [
                 'year' => $year,
                 'session_key' => null,
@@ -151,7 +149,7 @@ class F1OverviewService
 
         return [
             'year' => $year,
-            'session_key' => (int) $sessionKey,
+            'session_key' => $sessionKey,
             'drivers' => $drivers,
             'teams' => $teams,
         ];

@@ -55,12 +55,11 @@ class F1SyncService
         $year ??= (int) now('UTC')->year;
 
         return $this->run('championship', function (F1SyncRun $run) use ($year): void {
+            // Prefer the completed Grand Prix race (not Sprint — those also use
+            // session_type "Race"). Standings follow this session's snapshot.
             $race = F1Session::query()
                 ->where('year', $year)
-                ->where(function ($q) {
-                    $q->where('session_type', 'Race')
-                        ->orWhere('session_name', 'Race');
-                })
+                ->where('session_name', 'Race')
                 ->whereNotNull('date_end')
                 ->where('date_end', '<', now('UTC')->subMinutes(
                     (int) config('services.openf1.sync.live_buffer_minutes', 35),

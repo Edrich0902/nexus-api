@@ -135,6 +135,84 @@ class F1ApiTest extends TestCase
         Bus::assertDispatched(SyncF1SessionDetailJob::class);
     }
 
+    public function test_standings_prefer_latest_race_over_higher_session_key(): void
+    {
+        $user = User::factory()->create();
+        Sanctum::actingAs($user);
+        $year = (int) now('UTC')->year;
+
+        $olderMeeting = F1Meeting::query()->create([
+            'meeting_key' => 1308,
+            'year' => $year,
+            'meeting_name' => 'Older GP',
+            'circuit_short_name' => 'Old',
+            'country_name' => 'Test',
+            'date_start' => now('UTC')->subDays(20),
+            'date_end' => now('UTC')->subDays(18),
+        ]);
+        $newerMeeting = F1Meeting::query()->create([
+            'meeting_key' => 1296,
+            'year' => $year,
+            'meeting_name' => 'Newer GP',
+            'circuit_short_name' => 'New',
+            'country_name' => 'Test',
+            'date_start' => now('UTC')->subDays(6),
+            'date_end' => now('UTC')->subDays(5),
+        ]);
+
+        // Higher OpenF1 session_key, but chronologically older.
+        F1Session::query()->create([
+            'session_key' => 11731,
+            'meeting_key' => $olderMeeting->meeting_key,
+            'year' => $year,
+            'session_name' => 'Race',
+            'session_type' => 'Race',
+            'date_start' => now('UTC')->subDays(18),
+            'date_end' => now('UTC')->subDays(18)->addHours(2),
+        ]);
+        F1Session::query()->create([
+            'session_key' => 11388,
+            'meeting_key' => $newerMeeting->meeting_key,
+            'year' => $year,
+            'session_name' => 'Race',
+            'session_type' => 'Race',
+            'date_start' => now('UTC')->subDays(5),
+            'date_end' => now('UTC')->subDays(5)->addHours(2),
+        ]);
+
+        F1ChampionshipDriver::query()->create([
+            'meeting_key' => $olderMeeting->meeting_key,
+            'session_key' => 11731,
+            'year' => $year,
+            'driver_number' => 1,
+            'position_current' => 1,
+            'points_current' => 100,
+        ]);
+        F1ChampionshipDriver::query()->create([
+            'meeting_key' => $newerMeeting->meeting_key,
+            'session_key' => 11388,
+            'year' => $year,
+            'driver_number' => 12,
+            'position_current' => 1,
+            'points_current' => 340,
+        ]);
+        F1ChampionshipTeam::query()->create([
+            'meeting_key' => $newerMeeting->meeting_key,
+            'session_key' => 11388,
+            'year' => $year,
+            'team_name' => 'Fresh Racing',
+            'position_current' => 1,
+            'points_current' => 500,
+        ]);
+
+        $this->getJson('/api/v1/f1/standings')
+            ->assertOk()
+            ->assertJsonPath('session_key', 11388)
+            ->assertJsonPath('drivers.0.driver_number', 12)
+            ->assertJsonPath('drivers.0.points', 340)
+            ->assertJsonPath('teams.0.team_name', 'Fresh Racing');
+    }
+
     public function test_session_detail_and_analysis(): void
     {
         $user = User::factory()->create();

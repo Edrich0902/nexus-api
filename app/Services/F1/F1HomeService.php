@@ -51,15 +51,13 @@ class F1HomeService
             ->orderByDesc('date_end')
             ->first();
 
-        $standingsSessionKey = F1ChampionshipDriver::query()
-            ->where('year', $year)
-            ->max('session_key');
+        $standingsSessionKey = F1ChampionshipDriver::latestSessionKeyForYear($year);
 
         $drivers = [];
         $teams = [];
 
-        if ($standingsSessionKey) {
-            $driverMeta = $this->driverMetaForSession((int) $standingsSessionKey);
+        if ($standingsSessionKey !== null) {
+            $driverMeta = $this->driverMetaForSession($standingsSessionKey);
 
             $drivers = F1ChampionshipDriver::query()
                 ->where('session_key', $standingsSessionKey)
