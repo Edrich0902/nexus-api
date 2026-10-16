@@ -356,4 +356,107 @@ class SportsApiTest extends TestCase
             return $job->sportSlug === 'rugby' && $job->chainRemaining === true;
         });
     }
+
+    public function test_home_snapshot_rebuilds_when_next_kickoff_has_passed(): void
+    {
+        $league = SportsLeague::query()->create([
+            'sportsdb_id' => 4328,
+            'sport_slug' => 'football',
+            'name' => 'Premier League',
+        ]);
+
+        SportsEvent::query()->create([
+            'sportsdb_id' => 2001,
+            'sports_league_id' => $league->id,
+            'sport_slug' => 'football',
+            'name' => 'Old Fixture',
+            'event_date' => now()->subDay()->toDateString(),
+            'starts_at' => now()->subDay(),
+            'home_team' => 'A',
+            'away_team' => 'B',
+            'home_score' => 1,
+            'away_score' => 0,
+            'status' => 'FT',
+        ]);
+
+        SportsEvent::query()->create([
+            'sportsdb_id' => 2002,
+            'sports_league_id' => $league->id,
+            'sport_slug' => 'football',
+            'name' => 'Next Fixture',
+            'event_date' => now()->addDays(3)->toDateString(),
+            'starts_at' => now()->addDays(3),
+            'home_team' => 'C',
+            'away_team' => 'D',
+        ]);
+
+        \App\Models\Sports\SportsHomeSnapshot::query()->create([
+            'key' => 'default',
+            'computed_at' => now()->subHours(6),
+            'payload' => [
+                'featured' => ['football' => ['upcoming' => [], 'recent' => [], 'next' => null, 'last' => null]],
+                'upcoming' => [[
+                    'id' => 1,
+                    'name' => 'Old Fixture',
+                    'sport_slug' => 'football',
+                    'starts_at' => now()->subDay()->toIso8601String(),
+                ]],
+                'recent' => [],
+            ],
+        ]);
+
+        $snapshot = app(SportsHomeService::class)->getSnapshot();
+
+        $this->assertSame('Next Fixture', $snapshot['upcoming'][0]['name'] ?? null);
+    }
+
+    public function test_home_snapshot_rebuilds_after_a_newer_sync_run(): void
+    {
+        $league = SportsLeague::query()->create([
+            'sportsdb_id' => 4328,
+            'sport_slug' => 'football',
+            'name' => 'Premier League',
+        ]);
+
+        SportsEvent::query()->create([
+            'sportsdb_id' => 3001,
+            'sports_league_id' => $league->id,
+            'sport_slug' => 'football',
+            'name' => 'Fresh Fixture',
+            'event_date' => now()->addDays(2)->toDateString(),
+            'starts_at' => now()->addDays(2),
+            'home_team' => 'X',
+            'away_team' => 'Y',
+        ]);
+
+        \App\Models\Sports\SportsHomeSnapshot::query()->create([
+            'key' => 'default',
+            'computed_at' => now()->subHours(2),
+            'payload' => [
+                'featured' => ['football' => ['upcoming' => [], 'recent' => [], 'next' => null, 'last' => null]],
+                'upcoming' => [[
+                    'id' => 9,
+                    'name' => 'Stale After Sync',
+                    'sport_slug' => 'football',
+                    'starts_at' => now()->addDays(5)->toIso8601String(),
+                ]],
+                'recent' => [],
+                'last_sync_at' => now()->subHours(3)->toIso8601String(),
+            ],
+        ]);
+
+        SportsSyncRun::query()->create([
+            'provider' => 'sportsdb',
+            'job' => 'fixtures',
+            'status' => SportsSyncRun::STATUS_OK,
+            'calls_used' => 1,
+            'started_at' => now()->subMinutes(10),
+            'finished_at' => now()->subMinutes(5),
+        ]);
+
+        $snapshot = app(SportsHomeService::class)->getSnapshot();
+
+        $this->assertSame('Fresh Fixture', $snapshot['upcoming'][0]['name'] ?? null);
+    }
+
 }

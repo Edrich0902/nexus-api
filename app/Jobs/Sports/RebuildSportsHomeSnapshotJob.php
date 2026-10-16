@@ -11,7 +11,7 @@ class RebuildSportsHomeSnapshotJob implements ShouldQueue
 {
     use Queueable;
 
-    public int $tries = 2;
+    public int $tries = 8;
 
     public int $timeout = 20;
 
@@ -25,10 +25,13 @@ class RebuildSportsHomeSnapshotJob implements ShouldQueue
      */
     public function middleware(): array
     {
+        // Release (don't drop) when another rebuild is running — fixtures/day/
+        // standings each dispatch one, and the last wave must win so Home/More
+        // don't keep a mid-sync snapshot.
         return [
             (new WithoutOverlapping('sports-home-rebuild'))
-                ->expireAfter($this->timeout + 5)
-                ->dontRelease(),
+                ->releaseAfter(15)
+                ->expireAfter(120),
         ];
     }
 

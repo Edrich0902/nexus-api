@@ -29,19 +29,51 @@ class SportsHomeService
 
         $payload = $row->payload ?? [];
 
-        // Rebuild if older payload shape is missing featured lanes or starts_at.
-        if (! isset($payload['featured']) || ! is_array($payload['featured'])) {
-            return $this->rebuild();
-        }
-
-        $sample = $payload['upcoming'][0] ?? $payload['featured']['football']['next'] ?? null;
-        if (is_array($sample) && ! array_key_exists('starts_at', $sample)) {
+        if ($this->snapshotNeedsRebuild($payload, $row)) {
             return $this->rebuild();
         }
 
         return array_merge($payload, [
             'computed_at' => $row->computed_at?->toIso8601String(),
         ]);
+    }
+
+    /**
+     * Home / More read this snapshot, not live events. Rebuild when the shape
+     * is old, the advertised next kickoff has passed, or a sync finished after
+     * the snapshot was last computed (rebuild jobs can be dropped mid-wave).
+     *
+     * @param  array<string, mixed>  $payload
+     */
+    private function snapshotNeedsRebuild(array $payload, SportsHomeSnapshot $row): bool
+    {
+        if (! isset($payload['featured']) || ! is_array($payload['featured'])) {
+            return true;
+        }
+
+        $sample = $payload['upcoming'][0] ?? $payload['featured']['football']['next'] ?? null;
+        if (is_array($sample) && ! array_key_exists('starts_at', $sample)) {
+            return true;
+        }
+
+        $nextStart = is_array($sample) ? ($sample['starts_at'] ?? null) : null;
+        if (is_string($nextStart) && $nextStart !== '' && Carbon::parse($nextStart)->lt(Carbon::now('UTC'))) {
+            return true;
+        }
+
+        $lastSyncFinished = SportsSyncRun::query()
+            ->where('status', SportsSyncRun::STATUS_OK)
+            ->orderByDesc('finished_at')
+            ->value('finished_at');
+
+        if ($lastSyncFinished !== null) {
+            $syncedAt = Carbon::parse($lastSyncFinished);
+            if ($row->computed_at === null || $syncedAt->gt($row->computed_at)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     public function rebuild(): array
