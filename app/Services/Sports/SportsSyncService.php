@@ -63,6 +63,7 @@ class SportsSyncService
         return $this->run('leagues', function (SportsSyncRun $run) use ($skipRecentlySynced): void {
             $recentIds = $skipRecentlySynced
                 ? SportsLeague::query()
+                    ->whereNotNull('meta')
                     ->where('last_synced_at', '>=', now()->subHours(6))
                     ->pluck('sportsdb_id')
                     ->all()
