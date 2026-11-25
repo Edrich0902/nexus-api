@@ -13,6 +13,7 @@ use App\Models\User;
 use App\Models\WineCatalog\WineCatalogWine;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Database\Eloquent\Relations\Relation;
+use Illuminate\Http\Middleware\TrustProxies;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 use Illuminate\Support\Facades\App;
@@ -52,6 +53,7 @@ class AppServiceProvider extends ServiceProvider
 
         $this->configureRateLimiting();
         $this->configureHttps();
+        $this->configureTrustedProxies();
     }
 
     private function configureRateLimiting(): void
@@ -247,5 +249,19 @@ class AppServiceProvider extends ServiceProvider
         if ($shouldForceHttps) {
             URL::forceScheme('https');
         }
+    }
+
+    private function configureTrustedProxies(): void
+    {
+        $raw = trim((string) config('app.trusted_proxies', '127.0.0.1'));
+
+        if ($raw === '' || $raw === '*') {
+            TrustProxies::at($raw === '*' ? '*' : ['127.0.0.1']);
+
+            return;
+        }
+
+        $proxies = array_values(array_filter(array_map('trim', explode(',', $raw))));
+        TrustProxies::at($proxies !== [] ? $proxies : ['127.0.0.1']);
     }
 }
