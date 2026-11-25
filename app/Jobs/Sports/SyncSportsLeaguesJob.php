@@ -35,7 +35,7 @@ class SyncSportsLeaguesJob implements ShouldQueue
     public function handle(SportsSyncService $sync): void
     {
         $this->runOrReleaseOnRateLimit(
-            fn () => $sync->syncLeagues(),
+            fn () => $sync->syncLeagues(skipRecentlySynced: true),
         );
     }
 }

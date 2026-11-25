@@ -58,10 +58,22 @@ class SportsSyncService
         return $leagues;
     }
 
-    public function syncLeagues(): SportsSyncRun
+    public function syncLeagues(bool $skipRecentlySynced = false): SportsSyncRun
     {
-        return $this->run('leagues', function (SportsSyncRun $run): void {
+        return $this->run('leagues', function (SportsSyncRun $run) use ($skipRecentlySynced): void {
+            $recentIds = $skipRecentlySynced
+                ? SportsLeague::query()
+                    ->where('last_synced_at', '>=', now()->subHours(6))
+                    ->pluck('sportsdb_id')
+                    ->all()
+                : [];
+            $recentLookup = array_flip($recentIds);
+
             foreach ($this->whitelistedLeagues() as $entry) {
+                if (isset($recentLookup[$entry['id']])) {
+                    continue;
+                }
+
                 $rows = $this->sportsDb->lookupLeague($entry['id']);
                 $run->increment('calls_used');
                 $remote = $rows[0] ?? null;

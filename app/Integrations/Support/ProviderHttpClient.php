@@ -26,18 +26,25 @@ class ProviderHttpClient
         array $options = [],
     ): Response {
         $maxWait = config("services.rate_limits.{$provider}.max_wait_seconds");
-        $this->rateGate->acquire(
-            $provider,
-            is_numeric($maxWait) ? (int) $maxWait : null,
-        );
+        $maxWaitInt = is_numeric($maxWait) ? (int) $maxWait : null;
+        $this->rateGate->acquire($provider, $maxWaitInt);
 
         $response = $this->dispatch($method, $url, $options);
 
         if ($response->status() === 429) {
-            $retryAfter = max(1, (int) $response->header('Retry-After', 60));
             $this->rateGate->exhaust($provider);
+
+            if ($maxWaitInt === 0) {
+                throw IntegrationException::fromHttp(
+                    $provider,
+                    429,
+                    $response->json(),
+                );
+            }
+
+            $retryAfter = max(1, (int) $response->header('Retry-After', 60));
             usleep($retryAfter * 1_000_000);
-            $this->rateGate->acquire($provider);
+            $this->rateGate->acquire($provider, $maxWaitInt);
             $response = $this->dispatch($method, $url, $options);
         }
 
