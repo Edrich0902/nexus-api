@@ -63,6 +63,14 @@ class ListeningProfileService
     }
 
     /**
+     * @return array{sample_count: int, samples_with_features: int, total_weight: float, averages: array<string, float|null>}
+     */
+    public function windowForDays(User $user, ?int $days): array
+    {
+        return $this->window($user, $days);
+    }
+
+    /**
      * @return array{sample_count: int, total_weight: float, averages: array<string, float|null>}
      */
     private function window(User $user, ?int $days): array

@@ -65,6 +65,7 @@ Route::prefix('spotify')->group(function (): void {
         Route::get('/recently-played', [SpotifyListeningController::class, 'recentlyPlayed']);
         Route::get('/top/{type}', [SpotifyListeningController::class, 'top']);
         Route::get('/taste', [SpotifyListeningController::class, 'taste']);
+        Route::get('/stats', [SpotifyListeningController::class, 'stats']);
         Route::get('/suggestions', [SpotifyListeningController::class, 'suggestions']);
 
         Route::middleware('throttle:spotify-listening')->group(function (): void {

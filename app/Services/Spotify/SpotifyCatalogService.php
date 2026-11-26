@@ -54,6 +54,7 @@ class SpotifyCatalogService
 
         $images = data_get($payload, 'album.images', []);
         $albumImage = is_array($images) && isset($images[0]['url']) ? $images[0]['url'] : null;
+        $releaseYear = $this->parseReleaseYear(data_get($payload, 'album.release_date'));
 
         return SpotifyTrack::query()->updateOrCreate(
             ['spotify_id' => $spotifyId],
@@ -63,10 +64,26 @@ class SpotifyCatalogService
                 'explicit' => (bool) ($payload['explicit'] ?? false),
                 'album_name' => data_get($payload, 'album.name'),
                 'album_image_url' => $albumImage,
+                'release_year' => $releaseYear,
                 'artists' => $artists,
                 'external_url' => data_get($payload, 'external_urls.spotify'),
                 'uri' => is_string($payload['uri'] ?? null) ? $payload['uri'] : 'spotify:track:'.$spotifyId,
             ],
         );
+    }
+
+    private function parseReleaseYear(mixed $releaseDate): ?int
+    {
+        if (! is_string($releaseDate)) {
+            return null;
+        }
+
+        if (preg_match('/^(\d{4})/', trim($releaseDate), $matches) !== 1) {
+            return null;
+        }
+
+        $year = (int) $matches[1];
+
+        return $year >= 1900 && $year <= 2100 ? $year : null;
     }
 }

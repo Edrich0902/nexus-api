@@ -11,6 +11,7 @@ use App\Models\Spotify\SpotifyTrack;
 use App\Services\Spotify\ListeningProfileService;
 use App\Services\Spotify\ListeningSessionService;
 use App\Services\Spotify\SpotifyListeningService;
+use App\Services\Spotify\SpotifyStatsService;
 use App\Services\Spotify\TrackAudioFeaturesService;
 use App\Services\Spotify\TrackRecommendationService;
 use Illuminate\Http\JsonResponse;
@@ -21,6 +22,7 @@ class SpotifyListeningController extends Controller
 {
     public function __construct(
         private readonly SpotifyListeningService $listening,
+        private readonly SpotifyStatsService $stats,
         private readonly ListeningSessionService $sessions,
         private readonly ListeningProfileService $profile,
         private readonly TrackAudioFeaturesService $features,
@@ -49,6 +51,14 @@ class SpotifyListeningController extends Controller
     public function taste(Request $request): JsonResponse
     {
         return response()->json($this->listening->taste($request->user()));
+    }
+
+    public function stats(Request $request): JsonResponse
+    {
+        $range = $request->string('range', '30d')->toString();
+        abort_unless(in_array($range, SpotifyStatsService::VALID_RANGES, true), 422, 'Invalid range.');
+
+        return response()->json($this->stats->forUser($request->user(), $range));
     }
 
     public function suggestions(Request $request): JsonResponse

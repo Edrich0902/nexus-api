@@ -15,6 +15,7 @@ class SpotifyTrack extends Model
         'explicit',
         'album_name',
         'album_image_url',
+        'release_year',
         'artists',
         'external_url',
         'uri',
@@ -24,6 +25,7 @@ class SpotifyTrack extends Model
     {
         return [
             'explicit' => 'boolean',
+            'release_year' => 'integer',
             'artists' => 'array',
         ];
     }
