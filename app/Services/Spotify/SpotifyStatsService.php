@@ -2,6 +2,7 @@
 
 namespace App\Services\Spotify;
 
+use App\Integrations\Spotify\SpotifyIntegration;
 use App\Models\Spotify\SpotifyArtist;
 use App\Models\Spotify\SpotifyListenSample;
 use App\Models\Spotify\SpotifyRecentlyPlayed;
@@ -17,6 +18,8 @@ class SpotifyStatsService
 
     public function __construct(
         private readonly ListeningProfileService $listeningProfile,
+        private readonly SpotifyIntegration $spotify,
+        private readonly SpotifyCatalogService $catalog,
     ) {}
 
     /**
@@ -68,6 +71,11 @@ class SpotifyStatsService
         $contextsMap = [];
         $trackAgg = [];
         $artistAgg = [];
+        $albumAgg = [];
+        $dailyMap = [];
+        $periodMap = [];
+        $dailyTrackMap = [];
+        $firstPlay = null;
 
         foreach ($plays as $play) {
             $track = $play->track;
@@ -108,7 +116,41 @@ class SpotifyStatsService
             }
 
             if ($play->played_at !== null) {
-                $activeDaysMap[$play->played_at->toDateString()] = true;
+                $dateKey = $play->played_at->toDateString();
+                $activeDaysMap[$dateKey] = true;
+                $dailyMap[$dateKey] ??= ['date' => $dateKey, 'plays' => 0, 'ms' => 0];
+                $dailyMap[$dateKey]['plays']++;
+                $dailyMap[$dateKey]['ms'] += $durationMs;
+
+                $dayTrackKey = $dateKey.'|'.$track->id;
+                $dailyTrackMap[$dayTrackKey] ??= [
+                    'date' => $dateKey,
+                    'track_name' => $track->name,
+                    'artist' => collect($track->artists ?? [])->pluck('name')->filter()->implode(', ') ?: 'Unknown artist',
+                    'plays' => 0,
+                ];
+                $dailyTrackMap[$dayTrackKey]['plays']++;
+
+                if ($firstPlay === null) {
+                    $firstPlay = [
+                        'date' => $dateKey,
+                        'track_name' => $track->name,
+                        'artist' => collect($track->artists ?? [])->pluck('name')->filter()->implode(', ') ?: 'Unknown artist',
+                    ];
+                }
+
+                $periodKey = match ($range) {
+                    '7d', '30d' => $dateKey,
+                    default => $play->played_at->format('Y-m'),
+                };
+                $periodLabel = match ($range) {
+                    '7d', '30d' => $play->played_at->format('M j'),
+                    default => $play->played_at->format('M Y'),
+                };
+                $periodMap[$periodKey] ??= ['period' => $periodKey, 'label' => $periodLabel, 'total' => 0, 'ms' => 0, 'artists' => []];
+                $periodMap[$periodKey]['total']++;
+                $periodMap[$periodKey]['ms'] += $durationMs;
+
                 $hour = (int) $play->played_at->format('G');
                 $hoursMap[$hour]['plays']++;
                 $hoursMap[$hour]['ms'] += $durationMs;
@@ -138,6 +180,21 @@ class SpotifyStatsService
             $trackAgg[$track->id]['plays']++;
             $trackAgg[$track->id]['ms'] += $durationMs;
 
+            if (is_string($track->album_name) && $track->album_name !== '') {
+                $albumKey = strtolower($track->album_name);
+                if (! isset($albumAgg[$albumKey])) {
+                    $albumAgg[$albumKey] = [
+                        'name' => $track->album_name,
+                        'artist' => collect($track->artists ?? [])->pluck('name')->filter()->implode(', ') ?: 'Unknown artist',
+                        'image_url' => $track->album_image_url,
+                        'plays' => 0,
+                        'ms' => 0,
+                    ];
+                }
+                $albumAgg[$albumKey]['plays']++;
+                $albumAgg[$albumKey]['ms'] += $durationMs;
+            }
+
             foreach ($track->artists ?? [] as $artist) {
                 if (! is_array($artist)) {
                     continue;
@@ -160,6 +217,16 @@ class SpotifyStatsService
                 }
                 $artistAgg[$key]['plays']++;
                 $artistAgg[$key]['ms'] += $durationMs;
+
+                if (isset($periodKey)) {
+                    $periodMap[$periodKey]['artists'][$key] ??= [
+                        'id' => $artistId ?? $key,
+                        'spotify_id' => $artistId,
+                        'name' => $artistName !== '' ? $artistName : 'Unknown artist',
+                        'plays' => 0,
+                    ];
+                    $periodMap[$periodKey]['artists'][$key]['plays']++;
+                }
             }
         }
 
@@ -237,8 +304,13 @@ class SpotifyStatsService
 
         [$topArtists, $genresFromPlayed] = $this->buildTopArtists($user, $artistAgg, $spotifyRange);
         $topTracks = $this->buildTopTracks($user, $trackAgg, $spotifyRange);
+        $topAlbums = $this->buildTopAlbums($albumAgg);
         $onRepeat = $this->buildOnRepeat($trackAgg);
         $genres = $genresFromPlayed !== [] ? $genresFromPlayed : $this->fallbackGenres($user, $spotifyRange);
+        $heatmap = $this->buildHeatmap($user);
+        $timeline = $this->buildTimeline($periodMap);
+        $loyalty = $this->buildLoyalty($artistAgg, $playCount);
+        $milestones = $this->buildMilestones($user, $dailyMap, $dailyTrackMap, $firstPlay);
 
         return [
             'range' => $range,
@@ -276,8 +348,13 @@ class SpotifyStatsService
             'contexts' => $contexts,
             'top_artists' => $topArtists,
             'top_tracks' => $topTracks,
+            'top_albums' => $topAlbums,
             'on_repeat' => $onRepeat,
             'genres' => $genres,
+            'heatmap' => $heatmap,
+            'timeline' => $timeline,
+            'loyalty' => $loyalty,
+            'milestones' => $milestones,
             'audio' => $this->listeningProfile->windowForDays($user, $audioDays),
             'computed_at' => now()->toIso8601String(),
         ];
@@ -348,7 +425,7 @@ class SpotifyStatsService
         }
 
         if ($since === null) {
-            return 1.0;
+            return null;
         }
 
         $previouslyHeard = SpotifyRecentlyPlayed::query()
@@ -428,10 +505,23 @@ class SpotifyStatsService
                 $genres[] = ['genre' => $genre, 'count' => $count];
             }
 
-            $top = collect($artistAgg)
+            $topSlice = collect($artistAgg)
                 ->sortByDesc(fn (array $row) => [$row['ms'], $row['plays']])
                 ->take(10)
+                ->values();
+
+            $missingIds = $topSlice
+                ->pluck('spotify_id')
+                ->filter(fn (?string $id) => $id !== null && ($dbArtists->get($id)?->images ?? []) === [])
+                ->unique()
                 ->values()
+                ->all();
+
+            if ($missingIds !== []) {
+                $this->hydrateMissingArtists($user, $missingIds, $dbArtists);
+            }
+
+            $top = $topSlice
                 ->map(function (array $row, int $idx) use ($dbArtists): array {
                     $db = $row['spotify_id'] ? $dbArtists->get($row['spotify_id']) : null;
 
@@ -566,6 +656,200 @@ class SpotifyStatsService
         }
 
         return $out;
+    }
+
+    /**
+     * @param  list<string>  $spotifyIds
+     * @param  Collection<string, SpotifyArtist>  $dbArtists
+     */
+    private function hydrateMissingArtists(User $user, array $spotifyIds, Collection $dbArtists): void
+    {
+        try {
+            $connection = $this->spotify->connectionFor($user);
+            if ($connection === null || ! $connection->isActive()) {
+                return;
+            }
+
+            $response = $this->spotify->get($connection, '/artists', [
+                'ids' => implode(',', array_slice($spotifyIds, 0, 50)),
+            ]);
+
+            foreach ($response->json('artists') ?? [] as $payload) {
+                if (! is_array($payload)) {
+                    continue;
+                }
+                $artist = $this->catalog->upsertArtist($payload);
+                if ($artist !== null) {
+                    $dbArtists->put($artist->spotify_id, $artist);
+                }
+            }
+        } catch (\Throwable) {
+            // Best-effort hydration; never fail stats if Spotify rate-limits.
+        }
+    }
+
+    /**
+     * @param  array<string, array{name: string, artist: string, image_url: string|null, plays: int, ms: int}>  $albumAgg
+     * @return list<array<string, mixed>>
+     */
+    private function buildTopAlbums(array $albumAgg): array
+    {
+        return collect($albumAgg)
+            ->sortByDesc(fn (array $row) => [$row['plays'], $row['ms']])
+            ->take(10)
+            ->values()
+            ->map(fn (array $row, int $idx) => [
+                'rank' => $idx + 1,
+                'name' => $row['name'],
+                'artist' => $row['artist'],
+                'image_url' => $row['image_url'],
+                'plays' => $row['plays'],
+                'minutes' => (int) round($row['ms'] / 60000),
+            ])
+            ->all();
+    }
+
+    /**
+     * @return list<array{date: string, plays: int, minutes: int}>
+     */
+    private function buildHeatmap(User $user): array
+    {
+        $since = Carbon::now()->subDays(364)->startOfDay();
+        $rows = SpotifyRecentlyPlayed::query()
+            ->with('track:id,duration_ms')
+            ->where('user_id', $user->id)
+            ->where('played_at', '>=', $since)
+            ->get(['spotify_track_id', 'played_at']);
+
+        $byDay = [];
+        foreach ($rows as $row) {
+            if ($row->played_at === null) {
+                continue;
+            }
+            $date = $row->played_at->toDateString();
+            $byDay[$date] ??= ['date' => $date, 'plays' => 0, 'ms' => 0];
+            $byDay[$date]['plays']++;
+            $byDay[$date]['ms'] += max(0, (int) ($row->track?->duration_ms ?? 0));
+        }
+
+        ksort($byDay);
+
+        return array_values(array_map(fn (array $d) => [
+            'date' => $d['date'],
+            'plays' => $d['plays'],
+            'minutes' => (int) round($d['ms'] / 60000),
+        ], $byDay));
+    }
+
+    /**
+     * @param  array<string, array{period: string, label: string, total: int, ms: int, artists: array<string, array{id: string, spotify_id: string|null, name: string, plays: int}>}>  $periodMap
+     * @return list<array<string, mixed>>
+     */
+    private function buildTimeline(array $periodMap): array
+    {
+        ksort($periodMap);
+        $slice = array_slice($periodMap, -12, 12, true);
+
+        $artistIds = [];
+        foreach ($slice as $p) {
+            foreach ($p['artists'] as $a) {
+                if ($a['spotify_id'] !== null) {
+                    $artistIds[] = $a['spotify_id'];
+                }
+            }
+        }
+        $dbArtists = $artistIds !== []
+            ? SpotifyArtist::query()->whereIn('spotify_id', array_unique($artistIds))->get()->keyBy('spotify_id')
+            : collect();
+
+        $out = [];
+        foreach ($slice as $p) {
+            if ($p['artists'] === []) {
+                continue;
+            }
+            $artists = $p['artists'];
+            uasort($artists, fn (array $a, array $b) => $b['plays'] <=> $a['plays']);
+            $top = reset($artists);
+            $db = $top['spotify_id'] ? $dbArtists->get($top['spotify_id']) : null;
+            $images = $db?->images ?? [];
+
+            $out[] = [
+                'period' => $p['period'],
+                'label' => $p['label'],
+                'top_artist' => $db?->name ?? $top['name'],
+                'top_artist_id' => $db?->spotify_id ?? $top['id'],
+                'top_artist_image' => is_array($images) && isset($images[0]['url']) ? $images[0]['url'] : null,
+                'artist_plays' => $top['plays'],
+                'total_plays' => $p['total'],
+                'minutes' => (int) round($p['ms'] / 60000),
+                'share' => $p['total'] > 0 ? round($top['plays'] / $p['total'], 4) : 0.0,
+            ];
+        }
+
+        return $out;
+    }
+
+    /**
+     * @param  array<string, array{id: string, spotify_id: string|null, name: string, plays: int, ms: int}>  $artistAgg
+     * @return array{top5_share: float|null, top1_artist: string|null, top1_share: float|null, total_artists: int}
+     */
+    private function buildLoyalty(array $artistAgg, int $playCount): array
+    {
+        if ($artistAgg === [] || $playCount <= 0) {
+            return [
+                'top5_share' => null,
+                'top1_artist' => null,
+                'top1_share' => null,
+                'total_artists' => 0,
+            ];
+        }
+
+        $sorted = array_values($artistAgg);
+        usort($sorted, fn (array $a, array $b) => $b['plays'] <=> $a['plays']);
+
+        $top5Plays = array_sum(array_map(fn (array $a) => $a['plays'], array_slice($sorted, 0, 5)));
+        $top1 = $sorted[0];
+
+        return [
+            'top5_share' => round(min(1.0, $top5Plays / $playCount), 4),
+            'top1_artist' => $top1['name'],
+            'top1_share' => round(min(1.0, $top1['plays'] / $playCount), 4),
+            'total_artists' => count($sorted),
+        ];
+    }
+
+    /**
+     * @param  array<string, array{date: string, plays: int, ms: int}>  $dailyMap
+     * @param  array<string, array{date: string, track_name: string, artist: string, plays: int}>  $dailyTrackMap
+     * @param  array{date: string, track_name: string, artist: string}|null  $firstPlay
+     * @return array<string, mixed>
+     */
+    private function buildMilestones(User $user, array $dailyMap, array $dailyTrackMap, ?array $firstPlay): array
+    {
+        $peakDay = null;
+        foreach ($dailyMap as $day) {
+            if ($peakDay === null || $day['plays'] > $peakDay['plays']) {
+                $peakDay = $day;
+            }
+        }
+
+        $obsessedDay = null;
+        foreach ($dailyTrackMap as $entry) {
+            if ($obsessedDay === null || $entry['plays'] > $obsessedDay['plays']) {
+                $obsessedDay = $entry;
+            }
+        }
+
+        return [
+            'all_time_plays' => SpotifyRecentlyPlayed::query()->where('user_id', $user->id)->count(),
+            'peak_day' => $peakDay !== null ? [
+                'date' => $peakDay['date'],
+                'plays' => $peakDay['plays'],
+                'minutes' => (int) round($peakDay['ms'] / 60000),
+            ] : null,
+            'obsessed_day' => $obsessedDay !== null && $obsessedDay['plays'] >= 2 ? $obsessedDay : null,
+            'first_play' => $firstPlay,
+        ];
     }
 
     /**
