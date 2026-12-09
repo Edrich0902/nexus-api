@@ -11,6 +11,7 @@ use App\Models\Spotify\SpotifyTrack;
 use App\Models\User;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
 
 class SpotifyStatsService
 {
@@ -30,8 +31,10 @@ class SpotifyStatsService
         $range = in_array($range, self::VALID_RANGES, true) ? $range : '30d';
         [$since, $spotifyRange, $audioDays] = $this->rangeBounds($range);
 
-        $playsQuery = SpotifyRecentlyPlayed::query()
-            ->with('track')
+        $tracksById = SpotifyTrack::query()->get()->keyBy('id');
+
+        $playsQuery = DB::table('spotify_recently_played')
+            ->select(['spotify_track_id', 'played_at', 'context_type'])
             ->where('user_id', $user->id)
             ->orderBy('played_at');
 
@@ -39,8 +42,7 @@ class SpotifyStatsService
             $playsQuery->where('played_at', '>=', $since);
         }
 
-        /** @var Collection<int, SpotifyRecentlyPlayed> $plays */
-        $plays = $playsQuery->get();
+        $playCount = 0;
 
         $totalMs = 0;
         $explicitCount = 0;
@@ -77,11 +79,17 @@ class SpotifyStatsService
         $dailyTrackMap = [];
         $firstPlay = null;
 
-        foreach ($plays as $play) {
-            $track = $play->track;
+        foreach ($playsQuery->cursor() as $row) {
+            $playCount++;
+            $track = $tracksById->get($row->spotify_track_id);
             if (! $track instanceof SpotifyTrack) {
                 continue;
             }
+            $playedAt = $row->played_at !== null ? Carbon::parse($row->played_at) : null;
+            $play = (object) [
+                'played_at' => $playedAt,
+                'context_type' => $row->context_type,
+            ];
 
             $durationMs = max(0, (int) ($track->duration_ms ?? 0));
             $totalMs += $durationMs;
@@ -230,7 +238,7 @@ class SpotifyStatsService
             }
         }
 
-        $playCount = $plays->count();
+        // $playCount already tracked in cursor loop
         $activeDays = count($activeDaysMap);
         $minutesPlayed = (int) round($totalMs / 60000);
         $hoursPlayed = round($totalMs / 3600000, 1);
