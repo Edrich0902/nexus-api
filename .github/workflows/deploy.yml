@@ -7,6 +7,9 @@ on:
 jobs:
   deploy:
     runs-on: ubuntu-latest
+    concurrency:
+      group: deploy-api
+      cancel-in-progress: false
     steps:
       - name: Run deploy script
         uses: appleboy/ssh-action@v1.2.0
@@ -16,5 +19,4 @@ jobs:
           username: ${{ secrets.SERVER_USER }}
           key: ${{ secrets.SERVER_SSH_KEY }}
           script: |
-            cd ${{ secrets.REMOTE_PATH }}
-            ./deploy.sh
+            cd "${{ secrets.REMOTE_PATH }}" && ./deploy.sh
