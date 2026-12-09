@@ -19,7 +19,8 @@ use InvalidArgumentException;
  * @phpstan-type Narrative array{
  *   tasting_notes: ?string, characteristics: list<string>, interesting_facts: list<string>,
  *   serving_suggestions: ?string, food_pairings: list<string>, glassware: ?string,
- *   serving_temp_c: array{min: ?float, max: ?float}
+ *   serving_temp_c: array{min: ?float, max: ?float},
+ *   drinking_window: array{start_year: ?int, peak_year: ?int, end_year: ?int}
  * }
  * @phpstan-type Meta array{confidence: float, uncertainties: list<string>, labels_detected: list<string>}
  */
@@ -59,6 +60,7 @@ readonly class DrinkAnalysis
         $narrative = is_array($raw['narrative'] ?? null) ? $raw['narrative'] : [];
         $meta = is_array($raw['meta'] ?? null) ? $raw['meta'] : [];
         $temp = is_array($narrative['serving_temp_c'] ?? null) ? $narrative['serving_temp_c'] : [];
+        $window = is_array($narrative['drinking_window'] ?? null) ? $narrative['drinking_window'] : [];
 
         return new self(
             schemaVersion: self::VERSION,
@@ -100,6 +102,11 @@ readonly class DrinkAnalysis
                 'serving_temp_c' => [
                     'min' => self::nullableFloat($temp['min'] ?? null),
                     'max' => self::nullableFloat($temp['max'] ?? null),
+                ],
+                'drinking_window' => [
+                    'start_year' => self::nullableInt($window['start_year'] ?? null),
+                    'peak_year' => self::nullableInt($window['peak_year'] ?? null),
+                    'end_year' => self::nullableInt($window['end_year'] ?? null),
                 ],
             ],
             meta: [
@@ -161,6 +168,7 @@ readonly class DrinkAnalysis
                 'tasting_notes' => $text, 'characteristics' => $list, 'interesting_facts' => $list,
                 'serving_suggestions' => $text, 'food_pairings' => $list, 'glassware' => $text,
                 'serving_temp_c' => $object(['min' => $number, 'max' => $number]),
+                'drinking_window' => $object(['start_year' => $integer, 'peak_year' => $integer, 'end_year' => $integer]),
             ]),
             'meta' => $object([
                 'confidence' => ['type' => 'number', 'minimum' => 0, 'maximum' => 1],
