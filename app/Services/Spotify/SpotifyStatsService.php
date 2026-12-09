@@ -486,6 +486,37 @@ class SpotifyStatsService
     private function buildTopArtists(User $user, array $artistAgg, string $spotifyRange): array
     {
         if ($artistAgg !== []) {
+            $unresolvedTrackIds = collect($artistAgg)
+                ->sortByDesc(fn (array $row) => [$row['ms'], $row['plays']])
+                ->take(10)
+                ->filter(fn (array $row) => $row['spotify_id'] === null && is_string($row['sample_track_spotify_id'] ?? null))
+                ->pluck('sample_track_spotify_id')
+                ->unique()
+                ->values()
+                ->all();
+
+            if ($unresolvedTrackIds !== []) {
+                $resolvedArtists = $this->hydrateTrackArtists($user, $unresolvedTrackIds);
+                $merged = [];
+                foreach ($artistAgg as $row) {
+                    if ($row['spotify_id'] === null && is_string($row['sample_track_spotify_id'] ?? null)) {
+                        $foundId = $resolvedArtists[$row['sample_track_spotify_id']][strtolower($row['name'])] ?? null;
+                        if ($foundId !== null) {
+                            $row['spotify_id'] = $foundId;
+                            $row['id'] = $foundId;
+                        }
+                    }
+                    $canonKey = $row['spotify_id'] ?? strtolower($row['name']);
+                    if (! isset($merged[$canonKey])) {
+                        $merged[$canonKey] = $row;
+                    } else {
+                        $merged[$canonKey]['plays'] += $row['plays'];
+                        $merged[$canonKey]['ms'] += $row['ms'];
+                    }
+                }
+                $artistAgg = $merged;
+            }
+
             $spotifyIds = collect($artistAgg)
                 ->pluck('spotify_id')
                 ->filter()
@@ -497,6 +528,22 @@ class SpotifyStatsService
                 ->whereIn('spotify_id', $spotifyIds)
                 ->get()
                 ->keyBy('spotify_id');
+
+            $topSlice = collect($artistAgg)
+                ->sortByDesc(fn (array $row) => [$row['ms'], $row['plays']])
+                ->take(10)
+                ->values();
+
+            $missingIds = $topSlice
+                ->pluck('spotify_id')
+                ->filter(fn (?string $id) => $id !== null && ($dbArtists->get($id)?->images ?? []) === [])
+                ->unique()
+                ->values()
+                ->all();
+
+            if ($missingIds !== []) {
+                $this->hydrateMissingArtists($user, $missingIds, $dbArtists);
+            }
 
             $genreCounts = [];
             foreach ($artistAgg as $row) {
@@ -512,44 +559,6 @@ class SpotifyStatsService
             $genres = [];
             foreach (array_slice($genreCounts, 0, 15, true) as $genre => $count) {
                 $genres[] = ['genre' => $genre, 'count' => $count];
-            }
-
-            $topSlice = collect($artistAgg)
-                ->sortByDesc(fn (array $row) => [$row['ms'], $row['plays']])
-                ->take(10)
-                ->values();
-
-            $unresolvedTrackIds = $topSlice
-                ->filter(fn (array $row) => $row['spotify_id'] === null && is_string($row['sample_track_spotify_id'] ?? null))
-                ->pluck('sample_track_spotify_id')
-                ->unique()
-                ->values()
-                ->all();
-
-            if ($unresolvedTrackIds !== []) {
-                $resolvedArtists = $this->hydrateTrackArtists($user, $unresolvedTrackIds);
-                $topSlice = $topSlice->map(function (array $row) use ($resolvedArtists): array {
-                    if ($row['spotify_id'] === null) {
-                        $foundId = $resolvedArtists[strtolower($row['name'])] ?? null;
-                        if ($foundId !== null) {
-                            $row['spotify_id'] = $foundId;
-                            $row['id'] = $foundId;
-                        }
-                    }
-
-                    return $row;
-                });
-            }
-
-            $missingIds = $topSlice
-                ->pluck('spotify_id')
-                ->filter(fn (?string $id) => $id !== null && ($dbArtists->get($id)?->images ?? []) === [])
-                ->unique()
-                ->values()
-                ->all();
-
-            if ($missingIds !== []) {
-                $this->hydrateMissingArtists($user, $missingIds, $dbArtists);
             }
 
             $top = $topSlice
@@ -721,7 +730,7 @@ class SpotifyStatsService
 
     /**
      * @param  list<string>  $trackSpotifyIds
-     * @return array<string, string> lowercase artist name => spotify artist id
+     * @return array<string, array<string, string>> track_spotify_id => [lowercase artist name => spotify artist id]
      */
     private function hydrateTrackArtists(User $user, array $trackSpotifyIds): array
     {
@@ -741,11 +750,14 @@ class SpotifyStatsService
                     continue;
                 }
                 $track = $this->catalog->upsertTrack($payload);
-                foreach ($track?->artists ?? [] as $artist) {
+                if ($track === null) {
+                    continue;
+                }
+                foreach ($track->artists ?? [] as $artist) {
                     $id = $artist['id'] ?? null;
                     $name = $artist['name'] ?? null;
                     if (is_string($id) && $id !== '' && is_string($name) && $name !== '') {
-                        $resolved[strtolower($name)] = $id;
+                        $resolved[$track->spotify_id][strtolower($name)] = $id;
                     }
                 }
             }
