@@ -218,6 +218,7 @@ class SpotifyStatsService
                     $artistAgg[$key] = [
                         'id' => $artistId ?? $key,
                         'spotify_id' => $artistId,
+                        'sample_track_spotify_id' => $track->spotify_id,
                         'name' => $artistName !== '' ? $artistName : 'Unknown artist',
                         'plays' => 0,
                         'ms' => 0,
@@ -518,6 +519,28 @@ class SpotifyStatsService
                 ->take(10)
                 ->values();
 
+            $unresolvedTrackIds = $topSlice
+                ->filter(fn (array $row) => $row['spotify_id'] === null && is_string($row['sample_track_spotify_id'] ?? null))
+                ->pluck('sample_track_spotify_id')
+                ->unique()
+                ->values()
+                ->all();
+
+            if ($unresolvedTrackIds !== []) {
+                $resolvedArtists = $this->hydrateTrackArtists($user, $unresolvedTrackIds);
+                $topSlice = $topSlice->map(function (array $row) use ($resolvedArtists): array {
+                    if ($row['spotify_id'] === null) {
+                        $foundId = $resolvedArtists[strtolower($row['name'])] ?? null;
+                        if ($foundId !== null) {
+                            $row['spotify_id'] = $foundId;
+                            $row['id'] = $foundId;
+                        }
+                    }
+
+                    return $row;
+                });
+            }
+
             $missingIds = $topSlice
                 ->pluck('spotify_id')
                 ->filter(fn (?string $id) => $id !== null && ($dbArtists->get($id)?->images ?? []) === [])
@@ -694,6 +717,43 @@ class SpotifyStatsService
         } catch (\Throwable) {
             // Best-effort hydration; never fail stats if Spotify rate-limits.
         }
+    }
+
+    /**
+     * @param  list<string>  $trackSpotifyIds
+     * @return array<string, string> lowercase artist name => spotify artist id
+     */
+    private function hydrateTrackArtists(User $user, array $trackSpotifyIds): array
+    {
+        $resolved = [];
+        try {
+            $connection = $this->spotify->connectionFor($user);
+            if ($connection === null || ! $connection->isActive()) {
+                return $resolved;
+            }
+
+            $response = $this->spotify->get($connection, '/tracks', [
+                'ids' => implode(',', array_slice($trackSpotifyIds, 0, 50)),
+            ]);
+
+            foreach ($response->json('tracks') ?? [] as $payload) {
+                if (! is_array($payload)) {
+                    continue;
+                }
+                $track = $this->catalog->upsertTrack($payload);
+                foreach ($track?->artists ?? [] as $artist) {
+                    $id = $artist['id'] ?? null;
+                    $name = $artist['name'] ?? null;
+                    if (is_string($id) && $id !== '' && is_string($name) && $name !== '') {
+                        $resolved[strtolower($name)] = $id;
+                    }
+                }
+            }
+        } catch (\Throwable) {
+            // Best-effort hydration; never fail stats if Spotify rate-limits.
+        }
+
+        return $resolved;
     }
 
     /**
