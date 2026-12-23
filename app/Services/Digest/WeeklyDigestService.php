@@ -103,15 +103,181 @@ class WeeklyDigestService
     /**
      * @return array<string, mixed>
      */
-    private function buildSummary(User $user, CarbonImmutable $start, CarbonImmutable $end): array
+    public function buildSummary(User $user, CarbonImmutable $start, CarbonImmutable $end): array
     {
+        $listening = $this->listeningSummary($user, $start, $end);
+        $sports = $this->sportsSummary($user, $start, $end);
+        $f1 = $this->f1Summary($start, $end);
+        $cellar = $this->cellarSummary($user, $start, $end);
+        $library = $this->librarySummary($user, $start, $end);
+        $github = $this->githubSummary($user, $start, $end);
+
         return [
-            'listening' => $this->listeningSummary($user, $start, $end),
-            'sports' => $this->sportsSummary($user, $start, $end),
-            'f1' => $this->f1Summary($start, $end),
-            'cellar' => $this->cellarSummary($user, $start, $end),
-            'library' => $this->librarySummary($user, $start, $end),
-            'github' => $this->githubSummary($user, $start, $end),
+            'listening' => $listening,
+            'sports' => $sports,
+            'f1' => $f1,
+            'cellar' => $cellar,
+            'library' => $library,
+            'github' => $github,
+            'insights' => $this->buildInsights($user, $start, $end, $listening),
+        ];
+    }
+
+    /**
+     * Deeper cross-module "data within the data" stats for Wrapped & Digest.
+     *
+     * @param  array<string, mixed>  $listening
+     * @return array<string, mixed>
+     */
+    private function buildInsights(User $user, CarbonImmutable $start, CarbonImmutable $end, array $listening): array
+    {
+        $startDate = $start->toDateString();
+        $endDate = $end->toDateString();
+
+        // Listening binge & streak
+        $dayRows = DB::table('spotify_recently_played')
+            ->selectRaw('DATE(played_at) as d, COUNT(*) as cnt')
+            ->where('user_id', $user->id)
+            ->whereBetween('played_at', [$start, $end])
+            ->groupByRaw('DATE(played_at)')
+            ->orderBy('d')
+            ->get();
+
+        $bingeDay = null;
+        $longestStreak = 0;
+        $curStreak = 0;
+        $prevDate = null;
+        foreach ($dayRows as $row) {
+            $d = (string) $row->d;
+            $cnt = (int) $row->cnt;
+            if ($bingeDay === null || $cnt > $bingeDay['plays']) {
+                $bingeDay = ['date' => $d, 'plays' => $cnt];
+            }
+            if ($prevDate !== null && CarbonImmutable::parse($prevDate)->addDay()->toDateString() === $d) {
+                $curStreak++;
+            } else {
+                $curStreak = 1;
+            }
+            $longestStreak = max($longestStreak, $curStreak);
+            $prevDate = $d;
+        }
+
+        $obsessedRow = DB::table('spotify_recently_played as srp')
+            ->join('spotify_tracks as st', 'st.id', '=', 'srp.spotify_track_id')
+            ->selectRaw('st.name as track_name, DATE(srp.played_at) as d, COUNT(*) as cnt')
+            ->where('srp.user_id', $user->id)
+            ->whereBetween('srp.played_at', [$start, $end])
+            ->groupByRaw('st.id, st.name, DATE(srp.played_at)')
+            ->orderByDesc('cnt')
+            ->first();
+
+        // Sports chaos stats
+        $sportEvents = DB::table('sports_events')
+            ->select(['home_team', 'away_team', 'home_score', 'away_score', 'league_name'])
+            ->whereBetween('event_date', [$startDate, $endDate])
+            ->whereNotNull('home_score')
+            ->whereNotNull('away_score')
+            ->get();
+
+        $totalPoints = 0;
+        $highestScoring = null;
+        $closest = null;
+        foreach ($sportEvents as $ev) {
+            $h = (int) $ev->home_score;
+            $a = (int) $ev->away_score;
+            $sum = $h + $a;
+            $totalPoints += $sum;
+            $margin = abs($h - $a);
+            if ($highestScoring === null || $sum > $highestScoring['total']) {
+                $highestScoring = [
+                    'match' => "{$ev->home_team} vs {$ev->away_team}",
+                    'score' => "{$h}–{$a}",
+                    'total' => $sum,
+                    'league' => (string) ($ev->league_name ?? ''),
+                ];
+            }
+            if ($margin > 0 && ($closest === null || $margin < $closest['margin'])) {
+                $closest = [
+                    'match' => "{$ev->home_team} vs {$ev->away_team}",
+                    'score' => "{$h}–{$a}",
+                    'margin' => $margin,
+                    'league' => (string) ($ev->league_name ?? ''),
+                ];
+            }
+        }
+
+        // F1 telemetry volume
+        $f1SessionKeys = DB::table('f1_sessions')
+            ->whereBetween('date_start', [$start, $end])
+            ->pluck('session_key')
+            ->all();
+        $f1Laps = $f1SessionKeys !== []
+            ? (int) DB::table('f1_laps')->whereIn('session_key', $f1SessionKeys)->count()
+            : 0;
+
+        // GitHub snapshot contributions in period
+        $ghContribs = 0;
+        $busiestCodeDay = null;
+        $mergedPrs = 0;
+        $openPrs = 0;
+        $ghStreak = 0;
+        $topLangs = [];
+        $snap = DB::table('github_stats_snapshots')->where('user_id', $user->id)->orderByDesc('computed_at')->first();
+        if ($snap && is_string($snap->payload)) {
+            $payload = json_decode($snap->payload, true);
+            if (is_array($payload)) {
+                $mergedPrs = (int) ($payload['merged_pr_count'] ?? 0);
+                $openPrs = (int) ($payload['open_pr_count'] ?? 0);
+                $ghStreak = (int) ($payload['longest_streak'] ?? 0);
+                $topLangs = array_slice(is_array($payload['languages'] ?? null) ? $payload['languages'] : [], 0, 4);
+                foreach ($payload['calendar']['weeks'] ?? [] as $week) {
+                    foreach ($week['contribution_days'] ?? [] as $cd) {
+                        $date = (string) ($cd['date'] ?? '');
+                        $cnt = (int) ($cd['count'] ?? 0);
+                        if ($date >= $startDate && $date <= $endDate) {
+                            $ghContribs += $cnt;
+                            if ($cnt > 0 && ($busiestCodeDay === null || $cnt > $busiestCodeDay['count'])) {
+                                $busiestCodeDay = ['date' => $date, 'count' => $cnt];
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        return [
+            'listening' => [
+                'nonstop_days' => round(((int) ($listening['minutes'] ?? 0)) / 1440, 1),
+                'longest_streak_days' => $longestStreak,
+                'binge_day' => $bingeDay,
+                'most_replayed_in_day' => $obsessedRow ? [
+                    'track' => (string) $obsessedRow->track_name,
+                    'date' => (string) $obsessedRow->d,
+                    'plays' => (int) $obsessedRow->cnt,
+                ] : null,
+            ],
+            'sports' => [
+                'total_points' => $totalPoints,
+                'highest_scoring' => $highestScoring,
+                'closest_match' => $closest,
+            ],
+            'f1' => [
+                'sessions_synced' => count($f1SessionKeys),
+                'laps_synced' => $f1Laps,
+            ],
+            'github' => [
+                'contributions' => $ghContribs,
+                'busiest_day' => $busiestCodeDay,
+                'merged_pr_count' => $mergedPrs,
+                'open_pr_count' => $openPrs,
+                'longest_streak' => $ghStreak,
+                'top_languages' => $topLangs,
+            ],
+            'life' => [
+                'activity_events' => (int) DB::table('activity_events')->where('user_id', $user->id)->whereBetween('occurred_at', [$start, $end])->count(),
+                'total_cellar' => (int) DB::table('cellar_wines')->where('user_id', $user->id)->whereNull('deleted_at')->count(),
+                'total_books' => (int) DB::table('library_books')->where('user_id', $user->id)->whereNull('deleted_at')->count(),
+            ],
         ];
     }
 
@@ -134,7 +300,7 @@ class WeeklyDigestService
         }
 
         $tracks = SpotifyTrack::query()
-            ->select(['id', 'name', 'duration_ms', 'artists'])
+            ->select(['id', 'name', 'duration_ms', 'artists', 'album_image_url'])
             ->whereIn('id', function ($sub) use ($user, $start, $end): void {
                 $sub->select('spotify_track_id')
                     ->from('spotify_recently_played')
@@ -149,6 +315,8 @@ class WeeklyDigestService
         $totalPlays = 0;
         $trackCounts = [];
         $artistCounts = [];
+        $hourCounts = array_fill(0, 24, 0);
+        $nightPlays = 0;
 
         $query = DB::table('spotify_recently_played')
             ->select(['spotify_track_id', 'played_at'])
@@ -169,6 +337,13 @@ class WeeklyDigestService
             }
             $totalMs += $ms;
             $totalPlays++;
+            $hour = (int) substr((string) $row->played_at, 11, 2);
+            if ($hour >= 0 && $hour < 24) {
+                $hourCounts[$hour]++;
+                if ($hour >= 22 || $hour < 5) {
+                    $nightPlays++;
+                }
+            }
             $trackCounts[$track->id] = ($trackCounts[$track->id] ?? 0) + 1;
 
             foreach ($track->artists ?? [] as $artist) {
@@ -181,7 +356,7 @@ class WeeklyDigestService
                 }
                 $id = is_string($artist['id'] ?? null) && $artist['id'] !== '' ? $artist['id'] : null;
                 $key = $id ?? 'name:'.strtolower($name);
-                $artistCounts[$key] ??= ['name' => $name, 'plays' => 0, 'ms' => 0];
+                $artistCounts[$key] ??= ['id' => $id, 'name' => $name, 'plays' => 0, 'ms' => 0];
                 $artistCounts[$key]['plays']++;
                 $artistCounts[$key]['ms'] += $ms;
             }
@@ -220,24 +395,149 @@ class WeeklyDigestService
         $topArtistKey = array_key_first($artistCounts);
         $topArtist = $topArtistKey !== null ? $artistCounts[$topArtistKey] : null;
 
+        $topTrackEntries = [];
+        foreach (array_slice($trackCounts, 0, 5, true) as $tid => $count) {
+            $m = $tracks->get($tid);
+            if (! $m instanceof SpotifyTrack) {
+                continue;
+            }
+            $topTrackEntries[] = [
+                'name' => $m->name,
+                'artist' => collect($m->artists ?? [])->pluck('name')->filter()->implode(', ') ?: 'Unknown artist',
+                'album_image_url' => $m->album_image_url,
+                'plays' => $count,
+            ];
+        }
+
+        $topArtistSlice = array_slice($artistCounts, 0, 5, true);
+        $artistIds = collect($topArtistSlice)->pluck('id')->filter()->values()->all();
+        $artistMeta = $artistIds !== []
+            ? DB::table('spotify_artists')->whereIn('spotify_id', $artistIds)->get(['spotify_id', 'images', 'genres'])->keyBy('spotify_id')
+            : collect();
+
+        $topArtistEntries = [];
+        $genreCounts = [];
+        foreach ($topArtistSlice as $a) {
+            $img = null;
+            if ($a['id']) {
+                $meta = $artistMeta->get($a['id']);
+                if ($meta) {
+                    $decoded = is_string($meta->images) ? json_decode($meta->images, true) : $meta->images;
+                    if (is_array($decoded) && is_string($decoded[0]['url'] ?? null) && $decoded[0]['url'] !== '') {
+                        $img = $decoded[0]['url'];
+                    }
+                    $genres = is_string($meta->genres) ? json_decode($meta->genres, true) : $meta->genres;
+                    if (is_array($genres)) {
+                        foreach ($genres as $g) {
+                            if (is_string($g) && trim($g) !== '') {
+                                $genreCounts[trim($g)] = ($genreCounts[trim($g)] ?? 0) + $a['plays'];
+                            }
+                        }
+                    }
+                }
+            }
+            $topArtistEntries[] = [
+                'spotify_id' => $a['id'],
+                'name' => $a['name'],
+                'image_url' => $img,
+                'plays' => $a['plays'],
+                'minutes' => (int) round($a['ms'] / 60000),
+            ];
+        }
+
+        arsort($genreCounts);
+        $topGenre = array_key_first($genreCounts);
+        $peakHour = 0;
+        $peakHourPlays = 0;
+        foreach ($hourCounts as $h => $cnt) {
+            if ($cnt > $peakHourPlays) {
+                $peakHour = $h;
+                $peakHourPlays = $cnt;
+            }
+        }
+
+        $uniqueTracks = count($trackCounts);
+        $uniqueArtists = count($artistCounts);
+        $repeatRate = $totalPlays > 0 ? (int) round((1 - ($uniqueTracks / $totalPlays)) * 100) : 0;
+        $nightShare = $totalPlays > 0 ? (int) round(($nightPlays / $totalPlays) * 100) : 0;
+        $loyaltyPct = ($totalPlays > 0 && $topArtist !== null)
+            ? min(100, (int) round(($topArtist['plays'] / $totalPlays) * 100))
+            : 0;
+
+        $vibeRow = DB::table('spotify_recently_played as srp')
+            ->join('track_audio_features as taf', 'taf.spotify_track_id', '=', 'srp.spotify_track_id')
+            ->where('srp.user_id', $user->id)
+            ->whereBetween('srp.played_at', [$start, $end])
+            ->whereNotNull('taf.energy')
+            ->selectRaw('AVG(taf.energy) as energy, AVG(taf.valence) as valence, AVG(taf.danceability) as danceability, AVG(taf.acousticness) as acousticness, AVG(taf.tempo) as tempo')
+            ->first();
+
+        $vibe = ($vibeRow && $vibeRow->energy !== null) ? [
+            'energy' => round((float) $vibeRow->energy, 2),
+            'valence' => round((float) $vibeRow->valence, 2),
+            'danceability' => round((float) $vibeRow->danceability, 2),
+            'acousticness' => round((float) $vibeRow->acousticness, 2),
+            'tempo' => $vibeRow->tempo !== null ? (int) round((float) $vibeRow->tempo) : null,
+        ] : null;
+
+        $archetype = $this->resolveArchetype($nightShare, $loyaltyPct, $repeatRate, $vibe['energy'] ?? null, $totalPlays);
+
         return [
             'minutes' => $minutes,
             'plays' => $totalPlays,
             'prior_minutes' => $priorMinutes,
             'delta_percent' => $deltaPercent,
             'peak_day' => $peakDay,
+            'peak_hour' => $peakHourPlays > 0 ? $peakHour : null,
+            'hours' => $hourCounts,
+            'unique_tracks' => $uniqueTracks,
+            'unique_artists' => $uniqueArtists,
+            'repeat_rate' => $repeatRate,
+            'night_share' => $nightShare,
+            'loyalty_percent' => $loyaltyPct,
+            'top_genre' => $topGenre ? ucwords($topGenre) : null,
+            'vibe' => $vibe,
+            'archetype' => $archetype,
             'days' => $dayList,
             'top_track' => $topTrackModel ? [
                 'name' => $topTrackModel->name,
                 'artist' => collect($topTrackModel->artists ?? [])->pluck('name')->filter()->implode(', ') ?: 'Unknown artist',
+                'album_image_url' => $topTrackModel->album_image_url,
                 'plays' => $trackCounts[$topTrackId],
             ] : null,
             'top_artist' => $topArtist ? [
                 'name' => $topArtist['name'],
+                'image_url' => $topArtistEntries[0]['image_url'] ?? null,
                 'plays' => $topArtist['plays'],
                 'minutes' => (int) round($topArtist['ms'] / 60000),
             ] : null,
+            'top_tracks' => $topTrackEntries,
+            'top_artists' => $topArtistEntries,
         ];
+    }
+
+    /**
+     * @return array{name: string, tagline: string}
+     */
+    private function resolveArchetype(int $nightShare, int $loyaltyPct, int $repeatRate, ?float $energy, int $plays): array
+    {
+        if ($plays === 0) {
+            return ['name' => 'The Quiet Observer', 'tagline' => 'Taking a breather from the speakers.'];
+        }
+        if ($nightShare >= 35) {
+            return ['name' => 'The Midnight Explorer', 'tagline' => 'Your best tracks come alive after dark.'];
+        }
+        if ($loyaltyPct >= 28 || $repeatRate >= 55) {
+            return ['name' => 'The Loyal Devotee', 'tagline' => 'When a song hits, you run it back.'];
+        }
+        if ($energy !== null && $energy >= 0.72) {
+            return ['name' => 'The High-Voltage Sprinter', 'tagline' => 'All gas, no brakes on the aux.'];
+        }
+        if ($energy !== null && $energy <= 0.48) {
+            return ['name' => 'The Velvet Drifter', 'tagline' => 'Warm tempos and late-afternoon grooves.'];
+        }
+
+        return ['name' => 'The Eclectic Curator', 'tagline' => 'Balanced tastes across genres and moods.'];
     }
 
     private function listeningMinutesForRange(User $user, CarbonImmutable $start, CarbonImmutable $end): int
@@ -265,7 +565,7 @@ class WeeklyDigestService
             ->all();
 
         $events = DB::table('sports_events')
-            ->select(['id', 'sport_slug', 'league_name', 'home_team', 'away_team', 'home_score', 'away_score', 'event_date', 'status'])
+            ->select(['id', 'sport_slug', 'league_name', 'home_team', 'away_team', 'home_badge_url', 'away_badge_url', 'league_badge_url', 'home_score', 'away_score', 'event_date', 'status'])
             ->whereBetween('event_date', [$start->toDateString(), $end->toDateString()])
             ->whereNotNull('home_score')
             ->whereNotNull('away_score')
@@ -283,6 +583,9 @@ class WeeklyDigestService
                 'league_name' => (string) ($e->league_name ?? ''),
                 'home_team' => (string) $e->home_team,
                 'away_team' => (string) $e->away_team,
+                'home_badge_url' => $e->home_badge_url ? (string) $e->home_badge_url : null,
+                'away_badge_url' => $e->away_badge_url ? (string) $e->away_badge_url : null,
+                'league_badge_url' => $e->league_badge_url ? (string) $e->league_badge_url : null,
                 'home_score' => (int) $e->home_score,
                 'away_score' => (int) $e->away_score,
                 'event_date' => (string) $e->event_date,
@@ -347,7 +650,7 @@ class WeeklyDigestService
             ->join('cellar_wines', 'cellar_wines.id', '=', 'cellar_wine_tastings.cellar_wine_id')
             ->where('cellar_wine_tastings.user_id', $user->id)
             ->whereBetween('cellar_wine_tastings.tasted_on', [$startDate, $endDate])
-            ->select(['cellar_wines.name', 'cellar_wines.vintage', 'cellar_wine_tastings.rating', 'cellar_wine_tastings.occasion'])
+            ->select(['cellar_wines.name', 'cellar_wines.vintage', 'cellar_wines.media_url', 'cellar_wine_tastings.rating', 'cellar_wine_tastings.occasion'])
             ->orderByDesc('cellar_wine_tastings.tasted_on')
             ->limit(10)
             ->get();
@@ -358,6 +661,7 @@ class WeeklyDigestService
                 'tag' => 'Wine',
                 'name' => $title,
                 'note' => $t->occasion ?: ($t->rating ? "Rated {$t->rating}/5" : 'Logged tasting'),
+                'image_url' => $t->media_url ? (string) $t->media_url : null,
             ];
         }
 
@@ -365,7 +669,7 @@ class WeeklyDigestService
             ->where('user_id', $user->id)
             ->whereNull('deleted_at')
             ->whereBetween('created_at', [$start, $end])
-            ->select(['name', 'abv', 'rating'])
+            ->select(['name', 'abv', 'rating', 'media_url'])
             ->orderByDesc('created_at')
             ->limit(5)
             ->get();
@@ -375,6 +679,7 @@ class WeeklyDigestService
                 'tag' => 'Beer',
                 'name' => (string) $b->name,
                 'note' => $b->abv ? "{$b->abv}% ABV" : 'Added to log',
+                'image_url' => $b->media_url ? (string) $b->media_url : null,
             ];
         }
 
@@ -382,7 +687,7 @@ class WeeklyDigestService
             ->where('user_id', $user->id)
             ->whereNull('deleted_at')
             ->whereBetween('created_at', [$start, $end])
-            ->select(['name', 'category'])
+            ->select(['name', 'category', 'media_url'])
             ->orderByDesc('created_at')
             ->limit(5)
             ->get();
@@ -392,6 +697,7 @@ class WeeklyDigestService
                 'tag' => 'Spirit',
                 'name' => (string) $s->name,
                 'note' => $s->category ? (string) $s->category : 'Added to shelf',
+                'image_url' => $s->media_url ? (string) $s->media_url : null,
             ];
         }
 
@@ -426,7 +732,7 @@ class WeeklyDigestService
                 $q->whereBetween('finished_at', [$startDate, $endDate])
                     ->orWhereBetween('started_at', [$startDate, $endDate]);
             })
-            ->select(['title', 'authors', 'status', 'rating', 'finished_at'])
+            ->select(['title', 'authors', 'status', 'rating', 'finished_at', 'media_url'])
             ->orderByDesc('updated_at')
             ->limit(6)
             ->get();
@@ -439,6 +745,7 @@ class WeeklyDigestService
                     ? 'Finished'
                     : ucfirst(str_replace('_', ' ', (string) ($b->status ?? 'reading'))),
                 'rating' => $b->rating !== null ? (int) $b->rating : null,
+                'image_url' => $b->media_url ? (string) $b->media_url : null,
             ])->values()->all(),
         ];
     }

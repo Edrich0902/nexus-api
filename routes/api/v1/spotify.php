@@ -4,6 +4,7 @@ use App\Http\Controllers\Api\V1\Spotify\SpotifyBrowseController;
 use App\Http\Controllers\Api\V1\Spotify\SpotifyConnectionController;
 use App\Http\Controllers\Api\V1\Spotify\SpotifyLibraryController;
 use App\Http\Controllers\Api\V1\Spotify\SpotifyListeningController;
+use App\Http\Controllers\Api\V1\Spotify\SpotifyMoodController;
 use App\Http\Controllers\Api\V1\Spotify\SpotifyPlayerController;
 use App\Http\Controllers\Api\V1\Spotify\SpotifyPlaylistController;
 use App\Http\Controllers\Api\V1\Spotify\SpotifySearchController;
@@ -66,6 +67,7 @@ Route::prefix('spotify')->group(function (): void {
         Route::get('/top/{type}', [SpotifyListeningController::class, 'top']);
         Route::get('/taste', [SpotifyListeningController::class, 'taste']);
         Route::get('/stats', [SpotifyListeningController::class, 'stats']);
+        Route::get('/stats/mood-timeline', SpotifyMoodController::class);
         Route::get('/on-this-day', [SpotifyListeningController::class, 'onThisDay']);
         Route::get('/yearly-recap', [SpotifyListeningController::class, 'yearlyRecap']);
         Route::get('/suggestions', [SpotifyListeningController::class, 'suggestions']);
