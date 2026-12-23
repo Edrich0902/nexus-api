@@ -41,4 +41,33 @@ class EspnIntegration
             return [];
         }
     }
+
+    /**
+     * @return list<array<string, mixed>>
+     */
+    public function standings(string $path): array
+    {
+        $url = 'https://site.api.espn.com/apis/v2/sports/'.ltrim($path, '/').'/standings';
+
+        try {
+            $response = Http::timeout(10)
+                ->withHeaders(['User-Agent' => 'Mozilla/5.0 (compatible; NexusHub/1.0)'])
+                ->get($url);
+
+            if (! $response->successful()) {
+                return [];
+            }
+
+            $data = $response->json();
+            $entries = $data['children'][0]['standings']['entries']
+                ?? $data['standings']['entries']
+                ?? [];
+
+            return is_array($entries) ? array_values(array_filter($entries, 'is_array')) : [];
+        } catch (\Throwable $e) {
+            Log::debug('ESPN standings request failed', ['path' => $path, 'error' => $e->getMessage()]);
+
+            return [];
+        }
+    }
 }

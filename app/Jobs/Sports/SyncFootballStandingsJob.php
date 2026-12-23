@@ -3,6 +3,7 @@
 namespace App\Jobs\Sports;
 
 use App\Jobs\Sports\Concerns\RunsLightSportsSync;
+use App\Services\Sports\EspnLiveSyncService;
 use App\Services\Sports\SportsSyncService;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
@@ -32,11 +33,17 @@ class SyncFootballStandingsJob implements ShouldQueue
         ];
     }
 
-    public function handle(SportsSyncService $sync): void
+    public function handle(SportsSyncService $sync, EspnLiveSyncService $espnSync): void
     {
         $ok = $this->runOrReleaseOnRateLimit(
             fn () => $sync->syncStandings(),
         );
+
+        try {
+            $espnSync->syncRugbyStandings();
+        } catch (\Throwable) {
+            // Best-effort ESPN rugby standings; never fail football standings sync.
+        }
 
         if ($ok) {
             RebuildSportsHomeSnapshotJob::dispatch();

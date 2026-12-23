@@ -83,7 +83,7 @@ class SportsOverviewService
             ->get();
 
         $standings = [];
-        if ($sportSlug === 'football') {
+        if (in_array($sportSlug, ['football', 'rugby'], true)) {
             $standings = SportsStanding::query()
                 ->whereIn('sports_league_id', $leagues->pluck('id'))
                 ->with('league')
