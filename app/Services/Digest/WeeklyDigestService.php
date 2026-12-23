@@ -103,7 +103,7 @@ class WeeklyDigestService
     /**
      * @return array<string, mixed>
      */
-    private function buildSummary(User $user, CarbonImmutable $start, CarbonImmutable $end): array
+    public function buildSummary(User $user, CarbonImmutable $start, CarbonImmutable $end): array
     {
         return [
             'listening' => $this->listeningSummary($user, $start, $end),
@@ -134,7 +134,7 @@ class WeeklyDigestService
         }
 
         $tracks = SpotifyTrack::query()
-            ->select(['id', 'name', 'duration_ms', 'artists'])
+            ->select(['id', 'name', 'duration_ms', 'artists', 'album_image_url'])
             ->whereIn('id', function ($sub) use ($user, $start, $end): void {
                 $sub->select('spotify_track_id')
                     ->from('spotify_recently_played')
@@ -181,7 +181,7 @@ class WeeklyDigestService
                 }
                 $id = is_string($artist['id'] ?? null) && $artist['id'] !== '' ? $artist['id'] : null;
                 $key = $id ?? 'name:'.strtolower($name);
-                $artistCounts[$key] ??= ['name' => $name, 'plays' => 0, 'ms' => 0];
+                $artistCounts[$key] ??= ['id' => $id, 'name' => $name, 'plays' => 0, 'ms' => 0];
                 $artistCounts[$key]['plays']++;
                 $artistCounts[$key]['ms'] += $ms;
             }
@@ -220,6 +220,38 @@ class WeeklyDigestService
         $topArtistKey = array_key_first($artistCounts);
         $topArtist = $topArtistKey !== null ? $artistCounts[$topArtistKey] : null;
 
+        $topTrackEntries = [];
+        foreach (array_slice($trackCounts, 0, 5, true) as $tid => $count) {
+            $m = $tracks->get($tid);
+            if (! $m instanceof SpotifyTrack) {
+                continue;
+            }
+            $topTrackEntries[] = [
+                'name' => $m->name,
+                'artist' => collect($m->artists ?? [])->pluck('name')->filter()->implode(', ') ?: 'Unknown artist',
+                'album_image_url' => $m->album_image_url,
+                'plays' => $count,
+            ];
+        }
+
+        $topArtistSlice = array_slice($artistCounts, 0, 5, true);
+        $artistIds = collect($topArtistSlice)->pluck('id')->filter()->values()->all();
+        $artistImages = $artistIds !== []
+            ? DB::table('spotify_artists')->whereIn('spotify_id', $artistIds)->pluck('image_url', 'spotify_id')
+            : collect();
+
+        $topArtistEntries = [];
+        foreach ($topArtistSlice as $a) {
+            $img = $a['id'] ? ($artistImages->get($a['id']) ?: null) : null;
+            $topArtistEntries[] = [
+                'spotify_id' => $a['id'],
+                'name' => $a['name'],
+                'image_url' => is_string($img) ? $img : null,
+                'plays' => $a['plays'],
+                'minutes' => (int) round($a['ms'] / 60000),
+            ];
+        }
+
         return [
             'minutes' => $minutes,
             'plays' => $totalPlays,
@@ -230,13 +262,17 @@ class WeeklyDigestService
             'top_track' => $topTrackModel ? [
                 'name' => $topTrackModel->name,
                 'artist' => collect($topTrackModel->artists ?? [])->pluck('name')->filter()->implode(', ') ?: 'Unknown artist',
+                'album_image_url' => $topTrackModel->album_image_url,
                 'plays' => $trackCounts[$topTrackId],
             ] : null,
             'top_artist' => $topArtist ? [
                 'name' => $topArtist['name'],
+                'image_url' => $topArtistEntries[0]['image_url'] ?? null,
                 'plays' => $topArtist['plays'],
                 'minutes' => (int) round($topArtist['ms'] / 60000),
             ] : null,
+            'top_tracks' => $topTrackEntries,
+            'top_artists' => $topArtistEntries,
         ];
     }
 
@@ -265,7 +301,7 @@ class WeeklyDigestService
             ->all();
 
         $events = DB::table('sports_events')
-            ->select(['id', 'sport_slug', 'league_name', 'home_team', 'away_team', 'home_score', 'away_score', 'event_date', 'status'])
+            ->select(['id', 'sport_slug', 'league_name', 'home_team', 'away_team', 'home_badge_url', 'away_badge_url', 'league_badge_url', 'home_score', 'away_score', 'event_date', 'status'])
             ->whereBetween('event_date', [$start->toDateString(), $end->toDateString()])
             ->whereNotNull('home_score')
             ->whereNotNull('away_score')
@@ -283,6 +319,9 @@ class WeeklyDigestService
                 'league_name' => (string) ($e->league_name ?? ''),
                 'home_team' => (string) $e->home_team,
                 'away_team' => (string) $e->away_team,
+                'home_badge_url' => $e->home_badge_url ? (string) $e->home_badge_url : null,
+                'away_badge_url' => $e->away_badge_url ? (string) $e->away_badge_url : null,
+                'league_badge_url' => $e->league_badge_url ? (string) $e->league_badge_url : null,
                 'home_score' => (int) $e->home_score,
                 'away_score' => (int) $e->away_score,
                 'event_date' => (string) $e->event_date,
@@ -347,7 +386,7 @@ class WeeklyDigestService
             ->join('cellar_wines', 'cellar_wines.id', '=', 'cellar_wine_tastings.cellar_wine_id')
             ->where('cellar_wine_tastings.user_id', $user->id)
             ->whereBetween('cellar_wine_tastings.tasted_on', [$startDate, $endDate])
-            ->select(['cellar_wines.name', 'cellar_wines.vintage', 'cellar_wine_tastings.rating', 'cellar_wine_tastings.occasion'])
+            ->select(['cellar_wines.name', 'cellar_wines.vintage', 'cellar_wines.media_url', 'cellar_wine_tastings.rating', 'cellar_wine_tastings.occasion'])
             ->orderByDesc('cellar_wine_tastings.tasted_on')
             ->limit(10)
             ->get();
@@ -358,6 +397,7 @@ class WeeklyDigestService
                 'tag' => 'Wine',
                 'name' => $title,
                 'note' => $t->occasion ?: ($t->rating ? "Rated {$t->rating}/5" : 'Logged tasting'),
+                'image_url' => $t->media_url ? (string) $t->media_url : null,
             ];
         }
 
@@ -365,7 +405,7 @@ class WeeklyDigestService
             ->where('user_id', $user->id)
             ->whereNull('deleted_at')
             ->whereBetween('created_at', [$start, $end])
-            ->select(['name', 'abv', 'rating'])
+            ->select(['name', 'abv', 'rating', 'media_url'])
             ->orderByDesc('created_at')
             ->limit(5)
             ->get();
@@ -375,6 +415,7 @@ class WeeklyDigestService
                 'tag' => 'Beer',
                 'name' => (string) $b->name,
                 'note' => $b->abv ? "{$b->abv}% ABV" : 'Added to log',
+                'image_url' => $b->media_url ? (string) $b->media_url : null,
             ];
         }
 
@@ -382,7 +423,7 @@ class WeeklyDigestService
             ->where('user_id', $user->id)
             ->whereNull('deleted_at')
             ->whereBetween('created_at', [$start, $end])
-            ->select(['name', 'category'])
+            ->select(['name', 'category', 'media_url'])
             ->orderByDesc('created_at')
             ->limit(5)
             ->get();
@@ -392,6 +433,7 @@ class WeeklyDigestService
                 'tag' => 'Spirit',
                 'name' => (string) $s->name,
                 'note' => $s->category ? (string) $s->category : 'Added to shelf',
+                'image_url' => $s->media_url ? (string) $s->media_url : null,
             ];
         }
 
@@ -426,7 +468,7 @@ class WeeklyDigestService
                 $q->whereBetween('finished_at', [$startDate, $endDate])
                     ->orWhereBetween('started_at', [$startDate, $endDate]);
             })
-            ->select(['title', 'authors', 'status', 'rating', 'finished_at'])
+            ->select(['title', 'authors', 'status', 'rating', 'finished_at', 'media_url'])
             ->orderByDesc('updated_at')
             ->limit(6)
             ->get();
@@ -439,6 +481,7 @@ class WeeklyDigestService
                     ? 'Finished'
                     : ucfirst(str_replace('_', ' ', (string) ($b->status ?? 'reading'))),
                 'rating' => $b->rating !== null ? (int) $b->rating : null,
+                'image_url' => $b->media_url ? (string) $b->media_url : null,
             ])->values()->all(),
         ];
     }
