@@ -246,6 +246,11 @@ return [
                 ['id' => 4574, 'name' => 'Rugby World Cup'],
                 ['id' => 5852, 'name' => 'Nations Championship'],
                 ['id' => 5479, 'name' => 'Rugby Union International Friendlies'],
+                ['id' => 4550, 'name' => 'European Rugby Champions Cup'],
+                ['id' => 5069, 'name' => 'Currie Cup'],
+                ['id' => 4414, 'name' => 'English Prem Rugby'],
+                ['id' => 4430, 'name' => 'French Top 14'],
+                ['id' => 4551, 'name' => 'Super Rugby'],
             ],
             'golf' => [
                 ['id' => 4425, 'name' => 'PGA Tour'],
@@ -306,6 +311,11 @@ return [
             4986 => 'rugby/244293',
             4574 => 'rugby/164205',
             5479 => 'rugby/289234',
+            4550 => 'rugby/271937',
+            5069 => 'rugby/270555',
+            4414 => 'rugby/267979',
+            4430 => 'rugby/270559',
+            4551 => 'rugby/242041',
             // Tennis
             4464 => 'tennis/atp',
             4517 => 'tennis/wta',
