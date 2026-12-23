@@ -290,6 +290,30 @@ return [
             'field-hockey' => 'Field Hockey',
         ],
         /*
+         * Optional ESPN keyless scoreboard paths keyed by TheSportsDB league ID
+         * for live score polling (sports:sync-live).
+         */
+        'espn_paths' => [
+            // Football
+            4328 => 'soccer/eng.1',
+            4331 => 'soccer/ger.1',
+            4334 => 'soccer/fra.1',
+            4335 => 'soccer/esp.1',
+            4429 => 'soccer/fifa.world',
+            // Rugby
+            4714 => 'rugby/180659',
+            4446 => 'rugby/270557',
+            4986 => 'rugby/244293',
+            4574 => 'rugby/164205',
+            5479 => 'rugby/289234',
+            // Tennis
+            4464 => 'tennis/atp',
+            4517 => 'tennis/wta',
+            // Golf
+            4425 => 'golf/pga',
+            4426 => 'golf/eur',
+        ],
+        /*
          * Sync jobs stay micro-batched — free SportsDB + small Docker workers
          * OOM when a single job holds large payloads or waits on rate limits.
          */
@@ -307,7 +331,7 @@ return [
             'result_text_max' => (int) env('SPORTSDB_RESULT_TEXT_MAX', 1200),
             'day_lookback' => [
                 'football' => 1,
-                'rugby' => 1,
+                'rugby' => 4,
                 'golf' => 2,
                 'tennis' => 2,
                 'darts' => 1,

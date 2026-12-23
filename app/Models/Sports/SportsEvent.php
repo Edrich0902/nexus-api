@@ -17,6 +17,8 @@ class SportsEvent extends Model
         'event_time',
         'starts_at',
         'status',
+        'is_live',
+        'live_clock',
         'home_team',
         'away_team',
         'home_badge_url',
@@ -37,6 +39,7 @@ class SportsEvent extends Model
     {
         return [
             'sportsdb_id' => 'integer',
+            'is_live' => 'boolean',
             'home_score' => 'integer',
             'away_score' => 'integer',
             'is_major' => 'boolean',
