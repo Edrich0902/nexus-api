@@ -149,6 +149,8 @@ class WeeklyDigestService
         $totalPlays = 0;
         $trackCounts = [];
         $artistCounts = [];
+        $hourCounts = array_fill(0, 24, 0);
+        $nightPlays = 0;
 
         $query = DB::table('spotify_recently_played')
             ->select(['spotify_track_id', 'played_at'])
@@ -169,6 +171,13 @@ class WeeklyDigestService
             }
             $totalMs += $ms;
             $totalPlays++;
+            $hour = (int) substr((string) $row->played_at, 11, 2);
+            if ($hour >= 0 && $hour < 24) {
+                $hourCounts[$hour]++;
+                if ($hour >= 22 || $hour < 5) {
+                    $nightPlays++;
+                }
+            }
             $trackCounts[$track->id] = ($trackCounts[$track->id] ?? 0) + 1;
 
             foreach ($track->artists ?? [] as $artist) {
@@ -236,18 +245,29 @@ class WeeklyDigestService
 
         $topArtistSlice = array_slice($artistCounts, 0, 5, true);
         $artistIds = collect($topArtistSlice)->pluck('id')->filter()->values()->all();
-        $artistImages = $artistIds !== []
-            ? DB::table('spotify_artists')->whereIn('spotify_id', $artistIds)->pluck('images', 'spotify_id')
+        $artistMeta = $artistIds !== []
+            ? DB::table('spotify_artists')->whereIn('spotify_id', $artistIds)->get(['spotify_id', 'images', 'genres'])->keyBy('spotify_id')
             : collect();
 
         $topArtistEntries = [];
+        $genreCounts = [];
         foreach ($topArtistSlice as $a) {
             $img = null;
             if ($a['id']) {
-                $raw = $artistImages->get($a['id']);
-                $decoded = is_string($raw) ? json_decode($raw, true) : $raw;
-                if (is_array($decoded) && is_string($decoded[0]['url'] ?? null) && $decoded[0]['url'] !== '') {
-                    $img = $decoded[0]['url'];
+                $meta = $artistMeta->get($a['id']);
+                if ($meta) {
+                    $decoded = is_string($meta->images) ? json_decode($meta->images, true) : $meta->images;
+                    if (is_array($decoded) && is_string($decoded[0]['url'] ?? null) && $decoded[0]['url'] !== '') {
+                        $img = $decoded[0]['url'];
+                    }
+                    $genres = is_string($meta->genres) ? json_decode($meta->genres, true) : $meta->genres;
+                    if (is_array($genres)) {
+                        foreach ($genres as $g) {
+                            if (is_string($g) && trim($g) !== '') {
+                                $genreCounts[trim($g)] = ($genreCounts[trim($g)] ?? 0) + $a['plays'];
+                            }
+                        }
+                    }
                 }
             }
             $topArtistEntries[] = [
@@ -259,12 +279,59 @@ class WeeklyDigestService
             ];
         }
 
+        arsort($genreCounts);
+        $topGenre = array_key_first($genreCounts);
+        $peakHour = 0;
+        $peakHourPlays = 0;
+        foreach ($hourCounts as $h => $cnt) {
+            if ($cnt > $peakHourPlays) {
+                $peakHour = $h;
+                $peakHourPlays = $cnt;
+            }
+        }
+
+        $uniqueTracks = count($trackCounts);
+        $uniqueArtists = count($artistCounts);
+        $repeatRate = $totalPlays > 0 ? (int) round((1 - ($uniqueTracks / $totalPlays)) * 100) : 0;
+        $nightShare = $totalPlays > 0 ? (int) round(($nightPlays / $totalPlays) * 100) : 0;
+        $loyaltyPct = ($totalPlays > 0 && $topArtist !== null)
+            ? min(100, (int) round(($topArtist['plays'] / $totalPlays) * 100))
+            : 0;
+
+        $vibeRow = DB::table('spotify_recently_played as srp')
+            ->join('track_audio_features as taf', 'taf.spotify_track_id', '=', 'srp.spotify_track_id')
+            ->where('srp.user_id', $user->id)
+            ->whereBetween('srp.played_at', [$start, $end])
+            ->whereNotNull('taf.energy')
+            ->selectRaw('AVG(taf.energy) as energy, AVG(taf.valence) as valence, AVG(taf.danceability) as danceability, AVG(taf.acousticness) as acousticness, AVG(taf.tempo) as tempo')
+            ->first();
+
+        $vibe = ($vibeRow && $vibeRow->energy !== null) ? [
+            'energy' => round((float) $vibeRow->energy, 2),
+            'valence' => round((float) $vibeRow->valence, 2),
+            'danceability' => round((float) $vibeRow->danceability, 2),
+            'acousticness' => round((float) $vibeRow->acousticness, 2),
+            'tempo' => $vibeRow->tempo !== null ? (int) round((float) $vibeRow->tempo) : null,
+        ] : null;
+
+        $archetype = $this->resolveArchetype($nightShare, $loyaltyPct, $repeatRate, $vibe['energy'] ?? null, $totalPlays);
+
         return [
             'minutes' => $minutes,
             'plays' => $totalPlays,
             'prior_minutes' => $priorMinutes,
             'delta_percent' => $deltaPercent,
             'peak_day' => $peakDay,
+            'peak_hour' => $peakHourPlays > 0 ? $peakHour : null,
+            'hours' => $hourCounts,
+            'unique_tracks' => $uniqueTracks,
+            'unique_artists' => $uniqueArtists,
+            'repeat_rate' => $repeatRate,
+            'night_share' => $nightShare,
+            'loyalty_percent' => $loyaltyPct,
+            'top_genre' => $topGenre ? ucwords($topGenre) : null,
+            'vibe' => $vibe,
+            'archetype' => $archetype,
             'days' => $dayList,
             'top_track' => $topTrackModel ? [
                 'name' => $topTrackModel->name,
@@ -281,6 +348,30 @@ class WeeklyDigestService
             'top_tracks' => $topTrackEntries,
             'top_artists' => $topArtistEntries,
         ];
+    }
+
+    /**
+     * @return array{name: string, tagline: string}
+     */
+    private function resolveArchetype(int $nightShare, int $loyaltyPct, int $repeatRate, ?float $energy, int $plays): array
+    {
+        if ($plays === 0) {
+            return ['name' => 'The Quiet Observer', 'tagline' => 'Taking a breather from the speakers.'];
+        }
+        if ($nightShare >= 35) {
+            return ['name' => 'The Midnight Explorer', 'tagline' => 'Your best tracks come alive after dark.'];
+        }
+        if ($loyaltyPct >= 28 || $repeatRate >= 55) {
+            return ['name' => 'The Loyal Devotee', 'tagline' => 'When a song hits, you run it back.'];
+        }
+        if ($energy !== null && $energy >= 0.72) {
+            return ['name' => 'The High-Voltage Sprinter', 'tagline' => 'All gas, no brakes on the aux.'];
+        }
+        if ($energy !== null && $energy <= 0.48) {
+            return ['name' => 'The Velvet Drifter', 'tagline' => 'Warm tempos and late-afternoon grooves.'];
+        }
+
+        return ['name' => 'The Eclectic Curator', 'tagline' => 'Balanced tastes across genres and moods.'];
     }
 
     private function listeningMinutesForRange(User $user, CarbonImmutable $start, CarbonImmutable $end): int
