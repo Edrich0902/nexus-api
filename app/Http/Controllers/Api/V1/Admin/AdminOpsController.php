@@ -46,13 +46,4 @@ class AdminOpsController extends Controller
 
         return response()->json(['message' => 'Failed job forgotten.', 'uuid' => $uuid]);
     }
-
-    public function recentJobs(Request $request): JsonResponse
-    {
-        $limit = min(100, max(1, (int) $request->integer('limit', 40)));
-
-        return response()->json([
-            'data' => $this->ops->recentJobs($limit),
-        ]);
-    }
 }

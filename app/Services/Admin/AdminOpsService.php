@@ -27,7 +27,6 @@ class AdminOpsService
                 'openf1' => OpenF1ProviderHealth::snapshot(),
             ],
             'server' => $this->serverStats->snapshot(),
-            'telescope_url' => rtrim((string) config('app.url'), '/').'/'.trim((string) config('telescope.path', 'telescope'), '/'),
             'sampled_at' => now()->toIso8601String(),
         ];
     }
@@ -116,39 +115,6 @@ class AdminOpsService
     public function forgetFailedJob(string $uuid): void
     {
         Artisan::call('queue:forget', ['id' => $uuid]);
-    }
-
-    /**
-     * Recent job entries from Telescope when available.
-     *
-     * @return list<array<string, mixed>>
-     */
-    public function recentJobs(int $limit = 40): array
-    {
-        if (! Schema::hasTable('telescope_entries')) {
-            return [];
-        }
-
-        $rows = DB::table('telescope_entries')
-            ->where('type', 'job')
-            ->orderByDesc('created_at')
-            ->limit($limit)
-            ->get(['uuid', 'content', 'created_at']);
-
-        return $rows->map(function ($row) {
-            $content = json_decode((string) $row->content, true);
-            if (! is_array($content)) {
-                $content = [];
-            }
-
-            return [
-                'uuid' => (string) $row->uuid,
-                'job_class' => (string) ($content['name'] ?? $content['job'] ?? 'unknown'),
-                'queue' => isset($content['queue']) ? (string) $content['queue'] : null,
-                'status' => isset($content['status']) ? (string) $content['status'] : null,
-                'created_at' => (string) $row->created_at,
-            ];
-        })->values()->all();
     }
 
     private function jobClassFromPayload(string $payload): string

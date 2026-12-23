@@ -9,5 +9,4 @@ Route::prefix('admin')->middleware('auth:sanctum')->group(function (): void {
     Route::get('/failed-jobs', [AdminOpsController::class, 'failedJobs']);
     Route::post('/failed-jobs/{uuid}/retry', [AdminOpsController::class, 'retryFailedJob']);
     Route::delete('/failed-jobs/{uuid}', [AdminOpsController::class, 'forgetFailedJob']);
-    Route::get('/recent-jobs', [AdminOpsController::class, 'recentJobs']);
 });
