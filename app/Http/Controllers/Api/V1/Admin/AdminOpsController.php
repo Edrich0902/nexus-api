@@ -33,6 +33,16 @@ class AdminOpsController extends Controller
         return response()->json($this->ops->failedJobs($perPage));
     }
 
+    public function showFailedJob(string $uuid): JsonResponse
+    {
+        $job = $this->ops->failedJob($uuid);
+        if ($job === null) {
+            return response()->json(['message' => 'Failed job not found.'], 404);
+        }
+
+        return response()->json($job);
+    }
+
     public function retryFailedJob(string $uuid): JsonResponse
     {
         $this->ops->retryFailedJob($uuid);

@@ -107,6 +107,32 @@ class AdminOpsService
             ]);
     }
 
+    /**
+     * Full details for a single failed job.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function failedJob(string $uuid): ?array
+    {
+        $row = DB::table('failed_jobs')->where('uuid', $uuid)->first();
+        if (! $row) {
+            return null;
+        }
+
+        $payload = json_decode((string) $row->payload, true);
+
+        return [
+            'id' => (int) $row->id,
+            'uuid' => (string) $row->uuid,
+            'connection' => (string) $row->connection,
+            'queue' => (string) $row->queue,
+            'job_class' => $this->jobClassFromPayload((string) $row->payload),
+            'exception' => (string) $row->exception,
+            'payload' => is_array($payload) ? $payload : null,
+            'failed_at' => $row->failed_at,
+        ];
+    }
+
     public function retryFailedJob(string $uuid): void
     {
         Artisan::call('queue:retry', ['id' => [$uuid]]);

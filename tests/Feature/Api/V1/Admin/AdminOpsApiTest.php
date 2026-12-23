@@ -69,6 +69,16 @@ class AdminOpsApiTest extends TestCase
             ->assertOk()
             ->assertJsonPath('data.0.uuid', '11111111-1111-1111-1111-111111111111')
             ->assertJsonPath('data.0.job_class', 'App\\Jobs\\Sports\\SyncSportsDayJob');
+
+        $this->getJson('/api/v1/admin/failed-jobs/11111111-1111-1111-1111-111111111111')
+            ->assertOk()
+            ->assertJsonPath('uuid', '11111111-1111-1111-1111-111111111111')
+            ->assertJsonPath('job_class', 'App\\Jobs\\Sports\\SyncSportsDayJob')
+            ->assertJsonPath('exception', "Exception: boom\nStack...")
+            ->assertJsonPath('payload.displayName', 'App\\Jobs\\Sports\\SyncSportsDayJob');
+
+        $this->getJson('/api/v1/admin/failed-jobs/missing-uuid')
+            ->assertNotFound();
     }
 
     public function test_retry_and_forget_failed_job(): void
