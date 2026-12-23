@@ -270,7 +270,6 @@ class WeeklyDigestService
             ->whereNotNull('home_score')
             ->whereNotNull('away_score')
             ->orderByDesc('event_date')
-            ->limit(40)
             ->get();
 
         $mapped = $events->map(function ($e) use ($favTeams): array {
