@@ -1,0 +1,497 @@
+<?php
+
+namespace App\Services\Digest;
+
+use App\Models\Digest\WeeklyDigest;
+use App\Models\Spotify\SpotifyTrack;
+use App\Models\User;
+use Carbon\CarbonImmutable;
+use Illuminate\Support\Facades\DB;
+
+class WeeklyDigestService
+{
+    /**
+     * Return the user's digest for the given ISO week (Monday-Sunday).
+     * Persists a snapshot if missing or when $refresh is true.
+     *
+     * @return array<string, mixed>
+     */
+    public function forWeek(User $user, CarbonImmutable $date, bool $refresh = false): array
+    {
+        $weekStart = $date->startOfWeek(CarbonImmutable::MONDAY)->startOfDay();
+        $weekEnd = $weekStart->addDays(6)->endOfDay();
+        $weekStartStr = $weekStart->toDateString();
+
+        if (! $refresh) {
+            $existing = WeeklyDigest::query()
+                ->where('user_id', $user->id)
+                ->whereDate('week_start', $weekStartStr)
+                ->first();
+
+            if ($existing instanceof WeeklyDigest) {
+                return $this->formatDigest($existing);
+            }
+        }
+
+        $summary = $this->buildSummary($user, $weekStart, $weekEnd);
+        $headline = $this->buildHeadline($summary);
+
+        $digest = WeeklyDigest::query()->updateOrCreate(
+            [
+                'user_id' => $user->id,
+                'week_start' => $weekStartStr,
+            ],
+            [
+                'week_end' => $weekEnd->toDateString(),
+                'headline' => $headline,
+                'summary' => $summary,
+                'generated_at' => now(),
+            ],
+        );
+
+        return $this->formatDigest($digest);
+    }
+
+    /**
+     * Return the latest N weeks (default 4) plus the active digest.
+     *
+     * @return array{active: array<string, mixed>, weeks: list<array{week_start: string, week_end: string, label: string}>}
+     */
+    public function index(User $user, int $count = 4): array
+    {
+        $currentMonday = CarbonImmutable::now()->startOfWeek(CarbonImmutable::MONDAY)->startOfDay();
+        $weeks = [];
+
+        for ($i = 0; $i < $count; $i++) {
+            $start = $currentMonday->subWeeks($i);
+            $end = $start->addDays(6);
+            $weeks[] = [
+                'week_start' => $start->toDateString(),
+                'week_end' => $end->toDateString(),
+                'label' => $start->format('M j').'–'.($start->month === $end->month ? $end->format('j') : $end->format('M j')),
+            ];
+        }
+
+        // Default to the current week; refresh it so live data stays current.
+        $active = $this->forWeek($user, $currentMonday, refresh: true);
+
+        return [
+            'active' => $active,
+            'weeks' => $weeks,
+        ];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function formatDigest(WeeklyDigest $digest): array
+    {
+        $start = CarbonImmutable::parse($digest->week_start);
+        $end = CarbonImmutable::parse($digest->week_end);
+
+        return [
+            'week_start' => $start->toDateString(),
+            'week_end' => $end->toDateString(),
+            'iso_week' => $start->isoWeek(),
+            'label' => $start->format('M j').'–'.($start->month === $end->month ? $end->format('j') : $end->format('M j')),
+            'headline' => $digest->headline,
+            'summary' => $digest->summary,
+            'generated_at' => $digest->generated_at?->toIso8601String(),
+        ];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function buildSummary(User $user, CarbonImmutable $start, CarbonImmutable $end): array
+    {
+        return [
+            'listening' => $this->listeningSummary($user, $start, $end),
+            'sports' => $this->sportsSummary($user, $start, $end),
+            'f1' => $this->f1Summary($start, $end),
+            'cellar' => $this->cellarSummary($user, $start, $end),
+            'library' => $this->librarySummary($user, $start, $end),
+            'github' => $this->githubSummary($user, $start, $end),
+        ];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function listeningSummary(User $user, CarbonImmutable $start, CarbonImmutable $end): array
+    {
+        $days = [];
+        for ($i = 0; $i < 7; $i++) {
+            $d = $start->addDays($i);
+            $days[$d->toDateString()] = [
+                'date' => $d->toDateString(),
+                'label' => substr($d->format('D'), 0, 1),
+                'day_name' => $d->format('l'),
+                'minutes' => 0,
+                'plays' => 0,
+                'ms' => 0,
+            ];
+        }
+
+        $tracks = SpotifyTrack::query()
+            ->select(['id', 'name', 'duration_ms', 'artists'])
+            ->whereIn('id', function ($sub) use ($user, $start, $end): void {
+                $sub->select('spotify_track_id')
+                    ->from('spotify_recently_played')
+                    ->where('user_id', $user->id)
+                    ->whereBetween('played_at', [$start, $end])
+                    ->distinct();
+            })
+            ->get()
+            ->keyBy('id');
+
+        $totalMs = 0;
+        $totalPlays = 0;
+        $trackCounts = [];
+        $artistCounts = [];
+
+        $query = DB::table('spotify_recently_played')
+            ->select(['spotify_track_id', 'played_at'])
+            ->where('user_id', $user->id)
+            ->whereBetween('played_at', [$start, $end])
+            ->orderBy('played_at');
+
+        foreach ($query->cursor() as $row) {
+            $track = $tracks->get($row->spotify_track_id);
+            if (! $track instanceof SpotifyTrack) {
+                continue;
+            }
+            $ms = max(0, (int) ($track->duration_ms ?? 0));
+            $dateKey = substr((string) $row->played_at, 0, 10);
+            if (isset($days[$dateKey])) {
+                $days[$dateKey]['ms'] += $ms;
+                $days[$dateKey]['plays']++;
+            }
+            $totalMs += $ms;
+            $totalPlays++;
+            $trackCounts[$track->id] = ($trackCounts[$track->id] ?? 0) + 1;
+
+            foreach ($track->artists ?? [] as $artist) {
+                if (! is_array($artist)) {
+                    continue;
+                }
+                $name = is_string($artist['name'] ?? null) ? trim($artist['name']) : '';
+                if ($name === '') {
+                    continue;
+                }
+                $id = is_string($artist['id'] ?? null) && $artist['id'] !== '' ? $artist['id'] : null;
+                $key = $id ?? 'name:'.strtolower($name);
+                $artistCounts[$key] ??= ['name' => $name, 'plays' => 0, 'ms' => 0];
+                $artistCounts[$key]['plays']++;
+                $artistCounts[$key]['ms'] += $ms;
+            }
+        }
+
+        $minutes = (int) round($totalMs / 60000);
+        $priorStart = $start->subWeek();
+        $priorEnd = $start->subSecond();
+        $priorMinutes = $this->listeningMinutesForRange($user, $priorStart, $priorEnd);
+        $deltaPercent = $priorMinutes > 0
+            ? (int) round((($minutes - $priorMinutes) / $priorMinutes) * 100)
+            : null;
+
+        $dayList = [];
+        $peakDay = null;
+        foreach ($days as $bucket) {
+            $dayMins = (int) round($bucket['ms'] / 60000);
+            $entry = [
+                'date' => $bucket['date'],
+                'label' => $bucket['label'],
+                'day_name' => $bucket['day_name'],
+                'minutes' => $dayMins,
+                'plays' => $bucket['plays'],
+            ];
+            $dayList[] = $entry;
+            if ($dayMins > 0 && ($peakDay === null || $dayMins > $peakDay['minutes'])) {
+                $peakDay = ['day_name' => $entry['day_name'], 'minutes' => $dayMins];
+            }
+        }
+
+        arsort($trackCounts);
+        uasort($artistCounts, fn (array $a, array $b) => $b['plays'] <=> $a['plays']);
+
+        $topTrackId = array_key_first($trackCounts);
+        $topTrackModel = $topTrackId !== null ? $tracks->get($topTrackId) : null;
+        $topArtistKey = array_key_first($artistCounts);
+        $topArtist = $topArtistKey !== null ? $artistCounts[$topArtistKey] : null;
+
+        return [
+            'minutes' => $minutes,
+            'plays' => $totalPlays,
+            'prior_minutes' => $priorMinutes,
+            'delta_percent' => $deltaPercent,
+            'peak_day' => $peakDay,
+            'days' => $dayList,
+            'top_track' => $topTrackModel ? [
+                'name' => $topTrackModel->name,
+                'artist' => collect($topTrackModel->artists ?? [])->pluck('name')->filter()->implode(', ') ?: 'Unknown artist',
+                'plays' => $trackCounts[$topTrackId],
+            ] : null,
+            'top_artist' => $topArtist ? [
+                'name' => $topArtist['name'],
+                'plays' => $topArtist['plays'],
+                'minutes' => (int) round($topArtist['ms'] / 60000),
+            ] : null,
+        ];
+    }
+
+    private function listeningMinutesForRange(User $user, CarbonImmutable $start, CarbonImmutable $end): int
+    {
+        $ms = DB::table('spotify_recently_played')
+            ->join('spotify_tracks', 'spotify_tracks.id', '=', 'spotify_recently_played.spotify_track_id')
+            ->where('spotify_recently_played.user_id', $user->id)
+            ->whereBetween('spotify_recently_played.played_at', [$start, $end])
+            ->sum('spotify_tracks.duration_ms');
+
+        return (int) round(((int) $ms) / 60000);
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function sportsSummary(User $user, CarbonImmutable $start, CarbonImmutable $end): array
+    {
+        $favTeams = DB::table('sports_favorites')
+            ->where('user_id', $user->id)
+            ->where('kind', 'team')
+            ->pluck('name')
+            ->map(fn ($n) => strtolower(trim((string) $n)))
+            ->filter()
+            ->all();
+
+        $events = DB::table('sports_events')
+            ->select(['id', 'sport_slug', 'league_name', 'home_team', 'away_team', 'home_score', 'away_score', 'event_date', 'status'])
+            ->whereBetween('event_date', [$start->toDateString(), $end->toDateString()])
+            ->whereNotNull('home_score')
+            ->whereNotNull('away_score')
+            ->orderByDesc('event_date')
+            ->limit(40)
+            ->get();
+
+        $mapped = $events->map(function ($e) use ($favTeams): array {
+            $home = strtolower(trim((string) $e->home_team));
+            $away = strtolower(trim((string) $e->away_team));
+            $starred = in_array($home, $favTeams, true) || in_array($away, $favTeams, true);
+
+            return [
+                'id' => (int) $e->id,
+                'sport_slug' => (string) $e->sport_slug,
+                'league_name' => (string) ($e->league_name ?? ''),
+                'home_team' => (string) $e->home_team,
+                'away_team' => (string) $e->away_team,
+                'home_score' => (int) $e->home_score,
+                'away_score' => (int) $e->away_score,
+                'event_date' => (string) $e->event_date,
+                'starred' => $starred,
+            ];
+        })->sortByDesc(fn (array $e) => [$e['starred'] ? 1 : 0, $e['event_date']])
+            ->values();
+
+        return [
+            'count' => $mapped->count(),
+            'starred_count' => $mapped->where('starred', true)->count(),
+            'highlights' => $mapped->take(6)->all(),
+        ];
+    }
+
+    /**
+     * @return array<string, mixed>|null
+     */
+    private function f1Summary(CarbonImmutable $start, CarbonImmutable $end): ?array
+    {
+        $meeting = DB::table('f1_meetings')
+            ->select(['meeting_key', 'meeting_name', 'circuit_short_name', 'country_name', 'date_start', 'date_end'])
+            ->where('is_cancelled', false)
+            ->whereBetween('date_start', [$start, $end])
+            ->orderBy('date_start')
+            ->first();
+
+        if (! $meeting) {
+            return null;
+        }
+
+        $sessionsCount = DB::table('f1_sessions')
+            ->where('meeting_key', $meeting->meeting_key)
+            ->where('is_cancelled', false)
+            ->count();
+
+        $replayReady = DB::table('f1_sessions')
+            ->where('meeting_key', $meeting->meeting_key)
+            ->whereNotNull('replay_synced_at')
+            ->exists();
+
+        return [
+            'meeting_name' => (string) $meeting->meeting_name,
+            'circuit_short_name' => (string) ($meeting->circuit_short_name ?? ''),
+            'country_name' => (string) ($meeting->country_name ?? ''),
+            'sessions_count' => $sessionsCount,
+            'replay_ready' => $replayReady,
+        ];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function cellarSummary(User $user, CarbonImmutable $start, CarbonImmutable $end): array
+    {
+        $startDate = $start->toDateString();
+        $endDate = $end->toDateString();
+
+        $items = [];
+
+        $tastings = DB::table('cellar_wine_tastings')
+            ->join('cellar_wines', 'cellar_wines.id', '=', 'cellar_wine_tastings.cellar_wine_id')
+            ->where('cellar_wine_tastings.user_id', $user->id)
+            ->whereBetween('cellar_wine_tastings.tasted_on', [$startDate, $endDate])
+            ->select(['cellar_wines.name', 'cellar_wines.vintage', 'cellar_wine_tastings.rating', 'cellar_wine_tastings.occasion'])
+            ->orderByDesc('cellar_wine_tastings.tasted_on')
+            ->limit(10)
+            ->get();
+
+        foreach ($tastings as $t) {
+            $title = trim($t->name.($t->vintage ? ' '.$t->vintage : ''));
+            $items[] = [
+                'tag' => 'Wine',
+                'name' => $title,
+                'note' => $t->occasion ?: ($t->rating ? "Rated {$t->rating}/5" : 'Logged tasting'),
+            ];
+        }
+
+        $beers = DB::table('beer_beers')
+            ->where('user_id', $user->id)
+            ->whereNull('deleted_at')
+            ->whereBetween('created_at', [$start, $end])
+            ->select(['name', 'abv', 'rating'])
+            ->orderByDesc('created_at')
+            ->limit(5)
+            ->get();
+
+        foreach ($beers as $b) {
+            $items[] = [
+                'tag' => 'Beer',
+                'name' => (string) $b->name,
+                'note' => $b->abv ? "{$b->abv}% ABV" : 'Added to log',
+            ];
+        }
+
+        $spirits = DB::table('spirit_spirits')
+            ->where('user_id', $user->id)
+            ->whereNull('deleted_at')
+            ->whereBetween('created_at', [$start, $end])
+            ->select(['name', 'category'])
+            ->orderByDesc('created_at')
+            ->limit(5)
+            ->get();
+
+        foreach ($spirits as $s) {
+            $items[] = [
+                'tag' => 'Spirit',
+                'name' => (string) $s->name,
+                'note' => $s->category ? (string) $s->category : 'Added to shelf',
+            ];
+        }
+
+        $meals = DB::table('kitchen_recipes')
+            ->where('user_id', $user->id)
+            ->whereNull('deleted_at')
+            ->whereBetween('last_cooked_on', [$startDate, $endDate])
+            ->select(['id', 'source', 'notes'])
+            ->orderByDesc('last_cooked_on')
+            ->limit(5)
+            ->get();
+
+        return [
+            'tastings_count' => $tastings->count() + $beers->count() + $spirits->count(),
+            'meals_count' => $meals->count(),
+            'items' => array_slice($items, 0, 8),
+        ];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function librarySummary(User $user, CarbonImmutable $start, CarbonImmutable $end): array
+    {
+        $startDate = $start->toDateString();
+        $endDate = $end->toDateString();
+
+        $books = DB::table('library_books')
+            ->where('user_id', $user->id)
+            ->whereNull('deleted_at')
+            ->where(function ($q) use ($startDate, $endDate): void {
+                $q->whereBetween('finished_at', [$startDate, $endDate])
+                    ->orWhereBetween('started_at', [$startDate, $endDate]);
+            })
+            ->select(['title', 'authors', 'status', 'rating', 'finished_at'])
+            ->orderByDesc('updated_at')
+            ->limit(6)
+            ->get();
+
+        return [
+            'count' => $books->count(),
+            'items' => $books->map(fn ($b) => [
+                'title' => (string) $b->title,
+                'status' => $b->finished_at !== null && $b->finished_at >= $startDate && $b->finished_at <= $endDate
+                    ? 'Finished'
+                    : ucfirst(str_replace('_', ' ', (string) ($b->status ?? 'reading'))),
+                'rating' => $b->rating !== null ? (int) $b->rating : null,
+            ])->values()->all(),
+        ];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function githubSummary(User $user, CarbonImmutable $start, CarbonImmutable $end): array
+    {
+        $repos = DB::table('github_repos')
+            ->where('user_id', $user->id)
+            ->whereBetween('pushed_at', [$start, $end])
+            ->select(['full_name', 'language', 'pushed_at'])
+            ->orderByDesc('pushed_at')
+            ->limit(10)
+            ->get();
+
+        return [
+            'active_repos' => $repos->count(),
+            'repos' => $repos->take(5)->map(fn ($r) => [
+                'full_name' => (string) $r->full_name,
+                'language' => $r->language ? (string) $r->language : null,
+            ])->values()->all(),
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $summary
+     */
+    private function buildHeadline(array $summary): string
+    {
+        $mins = (int) ($summary['listening']['minutes'] ?? 0);
+        $tastings = (int) ($summary['cellar']['tastings_count'] ?? 0);
+        $books = (int) ($summary['library']['count'] ?? 0);
+        $sports = (int) ($summary['sports']['count'] ?? 0);
+
+        if ($mins === 0 && $tastings === 0 && $books === 0 && $sports === 0) {
+            return 'A quiet week across Nexus.';
+        }
+
+        if ($mins >= 600 && $sports > 0) {
+            return 'Heavy rotation and a packed sports slate.';
+        }
+
+        if ($tastings >= 2) {
+            return 'A good week for the cellar and the speakers.';
+        }
+
+        if ($books > 0) {
+            return 'Good reading, steady listening.';
+        }
+
+        return 'Your week in review.';
+    }
+}

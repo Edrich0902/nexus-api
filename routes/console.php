@@ -1,5 +1,6 @@
 <?php
 
+use App\Jobs\Digest\GenerateWeeklyDigestJob;
 use App\Jobs\F1\SyncF1ChampionshipJob;
 use App\Jobs\F1\SyncF1SeasonJob;
 use App\Jobs\F1\SyncF1SessionDetailJob;
@@ -64,4 +65,8 @@ Schedule::job(new SyncF1ChampionshipJob)
 
 Schedule::job(new SyncF1SessionDetailJob)
     ->hourly()
+    ->withoutOverlapping(30);
+
+Schedule::job(new GenerateWeeklyDigestJob)
+    ->weeklyOn(0, '09:00')
     ->withoutOverlapping(30);

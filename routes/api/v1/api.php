@@ -22,3 +22,4 @@ require __DIR__.'/analysis.php';
 require __DIR__.'/admin.php';
 require __DIR__.'/devices.php';
 require __DIR__.'/capture.php';
+require __DIR__.'/digest.php';
