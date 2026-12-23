@@ -237,16 +237,23 @@ class WeeklyDigestService
         $topArtistSlice = array_slice($artistCounts, 0, 5, true);
         $artistIds = collect($topArtistSlice)->pluck('id')->filter()->values()->all();
         $artistImages = $artistIds !== []
-            ? DB::table('spotify_artists')->whereIn('spotify_id', $artistIds)->pluck('image_url', 'spotify_id')
+            ? DB::table('spotify_artists')->whereIn('spotify_id', $artistIds)->pluck('images', 'spotify_id')
             : collect();
 
         $topArtistEntries = [];
         foreach ($topArtistSlice as $a) {
-            $img = $a['id'] ? ($artistImages->get($a['id']) ?: null) : null;
+            $img = null;
+            if ($a['id']) {
+                $raw = $artistImages->get($a['id']);
+                $decoded = is_string($raw) ? json_decode($raw, true) : $raw;
+                if (is_array($decoded) && is_string($decoded[0]['url'] ?? null) && $decoded[0]['url'] !== '') {
+                    $img = $decoded[0]['url'];
+                }
+            }
             $topArtistEntries[] = [
                 'spotify_id' => $a['id'],
                 'name' => $a['name'],
-                'image_url' => is_string($img) ? $img : null,
+                'image_url' => $img,
                 'plays' => $a['plays'],
                 'minutes' => (int) round($a['ms'] / 60000),
             ];
