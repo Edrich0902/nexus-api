@@ -39,6 +39,7 @@ class SyncFootballStandingsJob implements ShouldQueue
         );
 
         if ($ok) {
+            SyncRugbyStandingsJob::dispatch();
             RebuildSportsHomeSnapshotJob::dispatch();
         }
     }

@@ -10,6 +10,7 @@ use App\Http\Resources\Api\V1\Spotify\SpotifyTopItemResource;
 use App\Models\Spotify\SpotifyTrack;
 use App\Services\Spotify\ListeningProfileService;
 use App\Services\Spotify\ListeningSessionService;
+use App\Services\Spotify\SpotifyHistoryService;
 use App\Services\Spotify\SpotifyListeningService;
 use App\Services\Spotify\SpotifyStatsService;
 use App\Services\Spotify\TrackAudioFeaturesService;
@@ -23,6 +24,7 @@ class SpotifyListeningController extends Controller
     public function __construct(
         private readonly SpotifyListeningService $listening,
         private readonly SpotifyStatsService $stats,
+        private readonly SpotifyHistoryService $history,
         private readonly ListeningSessionService $sessions,
         private readonly ListeningProfileService $profile,
         private readonly TrackAudioFeaturesService $features,
@@ -59,6 +61,16 @@ class SpotifyListeningController extends Controller
         abort_unless(in_array($range, SpotifyStatsService::VALID_RANGES, true), 422, 'Invalid range.');
 
         return response()->json($this->stats->forUser($request->user(), $range));
+    }
+
+    public function onThisDay(Request $request): JsonResponse
+    {
+        return response()->json($this->history->onThisDay($request->user()));
+    }
+
+    public function yearlyRecap(Request $request): JsonResponse
+    {
+        return response()->json($this->history->yearlyRecap($request->user()));
     }
 
     public function suggestions(Request $request): JsonResponse

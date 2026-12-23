@@ -1,9 +1,18 @@
 <?php
 
 use App\Http\Controllers\Api\V1\Sports\SportsController;
+use App\Http\Controllers\Api\V1\Sports\SportsFavoriteController;
 use Illuminate\Support\Facades\Route;
 
 Route::prefix('sports')->middleware('auth:sanctum')->group(function (): void {
+    Route::get('/favorites', [SportsFavoriteController::class, 'index'])
+        ->middleware('throttle:sports-read');
+    Route::post('/favorites', [SportsFavoriteController::class, 'store'])
+        ->middleware('throttle:sports-read');
+    Route::delete('/favorites/{favorite}', [SportsFavoriteController::class, 'destroy'])
+        ->whereNumber('favorite')
+        ->middleware('throttle:sports-read');
+
     Route::get('/status', [SportsController::class, 'status']);
     Route::post('/sync', [SportsController::class, 'sync'])
         ->middleware('throttle:sports-sync');

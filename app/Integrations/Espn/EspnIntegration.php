@@ -41,4 +41,41 @@ class EspnIntegration
             return [];
         }
     }
+
+    /**
+     * @return array{season: ?string, entries: list<array<string, mixed>>}
+     */
+    public function standings(string $path): array
+    {
+        $url = 'https://site.api.espn.com/apis/v2/sports/'.ltrim($path, '/').'/standings';
+
+        try {
+            $response = Http::timeout(10)
+                ->withHeaders(['User-Agent' => 'Mozilla/5.0 (compatible; NexusHub/1.0)'])
+                ->get($url);
+
+            if (! $response->successful()) {
+                return ['season' => null, 'entries' => []];
+            }
+
+            $data = $response->json();
+            $season = is_string($data['season']['displayName'] ?? null)
+                ? $data['season']['displayName']
+                : (is_string($data['children'][0]['season']['displayName'] ?? null)
+                    ? $data['children'][0]['season']['displayName']
+                    : null);
+            $entries = $data['children'][0]['standings']['entries']
+                ?? $data['standings']['entries']
+                ?? [];
+
+            return [
+                'season' => $season,
+                'entries' => is_array($entries) ? array_values(array_filter($entries, 'is_array')) : [],
+            ];
+        } catch (\Throwable $e) {
+            Log::debug('ESPN standings request failed', ['path' => $path, 'error' => $e->getMessage()]);
+
+            return ['season' => null, 'entries' => []];
+        }
+    }
 }

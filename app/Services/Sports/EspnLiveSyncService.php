@@ -4,6 +4,8 @@ namespace App\Services\Sports;
 
 use App\Integrations\Espn\EspnIntegration;
 use App\Models\Sports\SportsEvent;
+use App\Models\Sports\SportsLeague;
+use App\Models\Sports\SportsStanding;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 
@@ -262,5 +264,64 @@ class EspnLiveSyncService
         }
 
         return is_numeric($value) ? (int) $value : null;
+    }
+
+    /**
+     * Pull rugby standings from ESPN into sports_standings using the same row
+     * shape as TheSportsDB football tables.
+     */
+    public function syncRugbyStandings(): int
+    {
+        /** @var array<int|string, string> $espnPaths */
+        $espnPaths = config('services.sportsdb.espn_paths', []);
+        $rugbyLeagues = SportsLeague::query()->where('sport_slug', 'rugby')->get();
+        $synced = 0;
+
+        foreach ($rugbyLeagues as $league) {
+            $path = $espnPaths[$league->sportsdb_id] ?? null;
+            if (! is_string($path) || ! str_starts_with($path, 'rugby/')) {
+                continue;
+            }
+
+            $payload = $this->espn->standings($path);
+            $entries = $payload['entries'];
+            if ($entries === []) {
+                continue;
+            }
+
+            $rows = [];
+            foreach ($entries as $idx => $entry) {
+                $team = $entry['team'] ?? [];
+                $stats = [];
+                foreach ($entry['stats'] ?? [] as $s) {
+                    if (is_array($s) && is_string($s['name'] ?? null)) {
+                        $stats[$s['name']] = $s['displayValue'] ?? $s['value'] ?? null;
+                    }
+                }
+                $rows[] = [
+                    'intRank' => (int) ($stats['rank'] ?? $idx + 1),
+                    'strTeam' => (string) ($team['displayName'] ?? $team['name'] ?? 'Unknown'),
+                    'strBadge' => $team['logos'][0]['href'] ?? null,
+                    'intPlayed' => (string) ($stats['gamesPlayed'] ?? '0'),
+                    'intGoalDifference' => (string) ($stats['pointsDifference'] ?? '0'),
+                    'intPoints' => (string) ($stats['points'] ?? '0'),
+                    'strForm' => isset($stats['overall']) ? (string) $stats['overall'] : null,
+                ];
+            }
+
+            usort($rows, fn (array $a, array $b) => $a['intRank'] <=> $b['intRank']);
+
+            SportsStanding::query()->updateOrCreate(
+                ['sports_league_id' => $league->id],
+                [
+                    'season' => $payload['season'] ?? (string) now()->year,
+                    'rows' => $rows,
+                    'synced_at' => now(),
+                ],
+            );
+            $synced++;
+        }
+
+        return $synced;
     }
 }
