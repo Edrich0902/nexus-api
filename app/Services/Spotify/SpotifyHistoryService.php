@@ -82,8 +82,18 @@ class SpotifyHistoryService
     {
         $tracks = SpotifyTrack::query()
             ->select(['id', 'name', 'duration_ms', 'artists', 'album_image_url'])
+            ->whereIn('id', function ($sub) use ($user): void {
+                $sub->select('spotify_track_id')
+                    ->from('spotify_recently_played')
+                    ->where('user_id', $user->id)
+                    ->distinct();
+            })
             ->get()
             ->keyBy('id');
+
+        if ($tracks->isEmpty()) {
+            return ['years' => []];
+        }
 
         $query = DB::table('spotify_recently_played')
             ->select(['spotify_track_id', 'played_at'])
@@ -117,7 +127,10 @@ class SpotifyHistoryService
                 if ($name === '') {
                     continue;
                 }
-                $byYear[$year]['artists'][$name] = ($byYear[$year]['artists'][$name] ?? 0) + 1;
+                $id = is_string($artist['id'] ?? null) && $artist['id'] !== '' ? $artist['id'] : null;
+                $key = $id ?? 'name:'.strtolower($name);
+                $byYear[$year]['artists'][$key] ??= ['name' => $name, 'plays' => 0];
+                $byYear[$year]['artists'][$key]['plays']++;
             }
         }
 
@@ -125,11 +138,12 @@ class SpotifyHistoryService
         $years = [];
         foreach ($byYear as $bucket) {
             arsort($bucket['tracks']);
-            arsort($bucket['artists']);
+            uasort($bucket['artists'], fn (array $a, array $b) => $b['plays'] <=> $a['plays']);
 
             $topTrackId = array_key_first($bucket['tracks']);
             $topTrackModel = $topTrackId !== null ? $tracks->get($topTrackId) : null;
-            $topArtistName = array_key_first($bucket['artists']);
+            $topArtistKey = array_key_first($bucket['artists']);
+            $topArtist = $topArtistKey !== null ? $bucket['artists'][$topArtistKey] : null;
 
             $years[] = [
                 'year' => $bucket['year'],
@@ -142,9 +156,9 @@ class SpotifyHistoryService
                     'artist' => collect($topTrackModel->artists ?? [])->pluck('name')->filter()->implode(', ') ?: 'Unknown artist',
                     'plays' => $bucket['tracks'][$topTrackId],
                 ] : null,
-                'top_artist' => $topArtistName !== null ? [
-                    'name' => $topArtistName,
-                    'plays' => $bucket['artists'][$topArtistName],
+                'top_artist' => $topArtist !== null ? [
+                    'name' => $topArtist['name'],
+                    'plays' => $topArtist['plays'],
                 ] : null,
             ];
         }

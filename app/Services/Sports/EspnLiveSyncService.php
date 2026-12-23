@@ -283,7 +283,8 @@ class EspnLiveSyncService
                 continue;
             }
 
-            $entries = $this->espn->standings($path);
+            $payload = $this->espn->standings($path);
+            $entries = $payload['entries'];
             if ($entries === []) {
                 continue;
             }
@@ -313,7 +314,7 @@ class EspnLiveSyncService
             SportsStanding::query()->updateOrCreate(
                 ['sports_league_id' => $league->id],
                 [
-                    'season' => (string) now()->year,
+                    'season' => $payload['season'] ?? (string) now()->year,
                     'rows' => $rows,
                     'synced_at' => now(),
                 ],

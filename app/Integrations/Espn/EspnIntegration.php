@@ -43,7 +43,7 @@ class EspnIntegration
     }
 
     /**
-     * @return list<array<string, mixed>>
+     * @return array{season: ?string, entries: list<array<string, mixed>>}
      */
     public function standings(string $path): array
     {
@@ -55,19 +55,27 @@ class EspnIntegration
                 ->get($url);
 
             if (! $response->successful()) {
-                return [];
+                return ['season' => null, 'entries' => []];
             }
 
             $data = $response->json();
+            $season = is_string($data['season']['displayName'] ?? null)
+                ? $data['season']['displayName']
+                : (is_string($data['children'][0]['season']['displayName'] ?? null)
+                    ? $data['children'][0]['season']['displayName']
+                    : null);
             $entries = $data['children'][0]['standings']['entries']
                 ?? $data['standings']['entries']
                 ?? [];
 
-            return is_array($entries) ? array_values(array_filter($entries, 'is_array')) : [];
+            return [
+                'season' => $season,
+                'entries' => is_array($entries) ? array_values(array_filter($entries, 'is_array')) : [],
+            ];
         } catch (\Throwable $e) {
             Log::debug('ESPN standings request failed', ['path' => $path, 'error' => $e->getMessage()]);
 
-            return [];
+            return ['season' => null, 'entries' => []];
         }
     }
 }

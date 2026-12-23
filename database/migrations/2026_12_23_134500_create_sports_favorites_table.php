@@ -14,7 +14,7 @@ return new class extends Migration
             $table->string('kind', 16); // 'team' | 'league'
             $table->string('sport_slug', 32);
             $table->string('name', 120);
-            $table->string('badge_url')->nullable();
+            $table->string('badge_url', 500)->nullable();
             $table->timestamps();
 
             $table->unique(['user_id', 'kind', 'sport_slug', 'name'], 'sports_fav_user_kind_sport_name_unique');
