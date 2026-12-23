@@ -105,13 +105,179 @@ class WeeklyDigestService
      */
     public function buildSummary(User $user, CarbonImmutable $start, CarbonImmutable $end): array
     {
+        $listening = $this->listeningSummary($user, $start, $end);
+        $sports = $this->sportsSummary($user, $start, $end);
+        $f1 = $this->f1Summary($start, $end);
+        $cellar = $this->cellarSummary($user, $start, $end);
+        $library = $this->librarySummary($user, $start, $end);
+        $github = $this->githubSummary($user, $start, $end);
+
         return [
-            'listening' => $this->listeningSummary($user, $start, $end),
-            'sports' => $this->sportsSummary($user, $start, $end),
-            'f1' => $this->f1Summary($start, $end),
-            'cellar' => $this->cellarSummary($user, $start, $end),
-            'library' => $this->librarySummary($user, $start, $end),
-            'github' => $this->githubSummary($user, $start, $end),
+            'listening' => $listening,
+            'sports' => $sports,
+            'f1' => $f1,
+            'cellar' => $cellar,
+            'library' => $library,
+            'github' => $github,
+            'insights' => $this->buildInsights($user, $start, $end, $listening),
+        ];
+    }
+
+    /**
+     * Deeper cross-module "data within the data" stats for Wrapped & Digest.
+     *
+     * @param  array<string, mixed>  $listening
+     * @return array<string, mixed>
+     */
+    private function buildInsights(User $user, CarbonImmutable $start, CarbonImmutable $end, array $listening): array
+    {
+        $startDate = $start->toDateString();
+        $endDate = $end->toDateString();
+
+        // Listening binge & streak
+        $dayRows = DB::table('spotify_recently_played')
+            ->selectRaw('DATE(played_at) as d, COUNT(*) as cnt')
+            ->where('user_id', $user->id)
+            ->whereBetween('played_at', [$start, $end])
+            ->groupByRaw('DATE(played_at)')
+            ->orderBy('d')
+            ->get();
+
+        $bingeDay = null;
+        $longestStreak = 0;
+        $curStreak = 0;
+        $prevDate = null;
+        foreach ($dayRows as $row) {
+            $d = (string) $row->d;
+            $cnt = (int) $row->cnt;
+            if ($bingeDay === null || $cnt > $bingeDay['plays']) {
+                $bingeDay = ['date' => $d, 'plays' => $cnt];
+            }
+            if ($prevDate !== null && CarbonImmutable::parse($prevDate)->addDay()->toDateString() === $d) {
+                $curStreak++;
+            } else {
+                $curStreak = 1;
+            }
+            $longestStreak = max($longestStreak, $curStreak);
+            $prevDate = $d;
+        }
+
+        $obsessedRow = DB::table('spotify_recently_played as srp')
+            ->join('spotify_tracks as st', 'st.id', '=', 'srp.spotify_track_id')
+            ->selectRaw('st.name as track_name, DATE(srp.played_at) as d, COUNT(*) as cnt')
+            ->where('srp.user_id', $user->id)
+            ->whereBetween('srp.played_at', [$start, $end])
+            ->groupByRaw('st.id, st.name, DATE(srp.played_at)')
+            ->orderByDesc('cnt')
+            ->first();
+
+        // Sports chaos stats
+        $sportEvents = DB::table('sports_events')
+            ->select(['home_team', 'away_team', 'home_score', 'away_score', 'league_name'])
+            ->whereBetween('event_date', [$startDate, $endDate])
+            ->whereNotNull('home_score')
+            ->whereNotNull('away_score')
+            ->get();
+
+        $totalPoints = 0;
+        $highestScoring = null;
+        $closest = null;
+        foreach ($sportEvents as $ev) {
+            $h = (int) $ev->home_score;
+            $a = (int) $ev->away_score;
+            $sum = $h + $a;
+            $totalPoints += $sum;
+            $margin = abs($h - $a);
+            if ($highestScoring === null || $sum > $highestScoring['total']) {
+                $highestScoring = [
+                    'match' => "{$ev->home_team} vs {$ev->away_team}",
+                    'score' => "{$h}–{$a}",
+                    'total' => $sum,
+                    'league' => (string) ($ev->league_name ?? ''),
+                ];
+            }
+            if ($margin > 0 && ($closest === null || $margin < $closest['margin'])) {
+                $closest = [
+                    'match' => "{$ev->home_team} vs {$ev->away_team}",
+                    'score' => "{$h}–{$a}",
+                    'margin' => $margin,
+                    'league' => (string) ($ev->league_name ?? ''),
+                ];
+            }
+        }
+
+        // F1 telemetry volume
+        $f1SessionKeys = DB::table('f1_sessions')
+            ->whereBetween('date_start', [$start, $end])
+            ->pluck('session_key')
+            ->all();
+        $f1Laps = $f1SessionKeys !== []
+            ? (int) DB::table('f1_laps')->whereIn('session_key', $f1SessionKeys)->count()
+            : 0;
+
+        // GitHub snapshot contributions in period
+        $ghContribs = 0;
+        $busiestCodeDay = null;
+        $mergedPrs = 0;
+        $openPrs = 0;
+        $ghStreak = 0;
+        $topLangs = [];
+        $snap = DB::table('github_stats_snapshots')->where('user_id', $user->id)->orderByDesc('computed_at')->first();
+        if ($snap && is_string($snap->payload)) {
+            $payload = json_decode($snap->payload, true);
+            if (is_array($payload)) {
+                $mergedPrs = (int) ($payload['merged_pr_count'] ?? 0);
+                $openPrs = (int) ($payload['open_pr_count'] ?? 0);
+                $ghStreak = (int) ($payload['longest_streak'] ?? 0);
+                $topLangs = array_slice(is_array($payload['languages'] ?? null) ? $payload['languages'] : [], 0, 4);
+                foreach ($payload['calendar']['weeks'] ?? [] as $week) {
+                    foreach ($week['contribution_days'] ?? [] as $cd) {
+                        $date = (string) ($cd['date'] ?? '');
+                        $cnt = (int) ($cd['count'] ?? 0);
+                        if ($date >= $startDate && $date <= $endDate) {
+                            $ghContribs += $cnt;
+                            if ($cnt > 0 && ($busiestCodeDay === null || $cnt > $busiestCodeDay['count'])) {
+                                $busiestCodeDay = ['date' => $date, 'count' => $cnt];
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        return [
+            'listening' => [
+                'nonstop_days' => round(((int) ($listening['minutes'] ?? 0)) / 1440, 1),
+                'longest_streak_days' => $longestStreak,
+                'binge_day' => $bingeDay,
+                'most_replayed_in_day' => $obsessedRow ? [
+                    'track' => (string) $obsessedRow->track_name,
+                    'date' => (string) $obsessedRow->d,
+                    'plays' => (int) $obsessedRow->cnt,
+                ] : null,
+            ],
+            'sports' => [
+                'total_points' => $totalPoints,
+                'highest_scoring' => $highestScoring,
+                'closest_match' => $closest,
+            ],
+            'f1' => [
+                'sessions_synced' => count($f1SessionKeys),
+                'laps_synced' => $f1Laps,
+            ],
+            'github' => [
+                'contributions' => $ghContribs,
+                'busiest_day' => $busiestCodeDay,
+                'merged_pr_count' => $mergedPrs,
+                'open_pr_count' => $openPrs,
+                'longest_streak' => $ghStreak,
+                'top_languages' => $topLangs,
+            ],
+            'life' => [
+                'activity_events' => (int) DB::table('activity_events')->where('user_id', $user->id)->whereBetween('occurred_at', [$start, $end])->count(),
+                'total_cellar' => (int) DB::table('cellar_wines')->where('user_id', $user->id)->whereNull('deleted_at')->count(),
+                'total_books' => (int) DB::table('library_books')->where('user_id', $user->id)->whereNull('deleted_at')->count(),
+            ],
         ];
     }
 
