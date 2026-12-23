@@ -66,6 +66,7 @@ class EspnLiveSyncService
         }
 
         $updated = 0;
+        $matchedIds = [];
 
         foreach ($byPath as $path => $events) {
             $espnEvents = $this->espn->scoreboard($path);
@@ -79,9 +80,27 @@ class EspnLiveSyncService
                     continue;
                 }
 
+                $matchedIds[$event->id] = true;
                 if ($this->applyMatch($event, $match)) {
                     $updated++;
                 }
+            }
+        }
+
+        // Reconcile stale live events that disappeared from ESPN scoreboards after 4h.
+        $staleCutoff = $now->copy()->subHours(4);
+        foreach ($candidates as $event) {
+            if (
+                $event->is_live
+                && ! isset($matchedIds[$event->id])
+                && $event->starts_at !== null
+                && $event->starts_at->lt($staleCutoff)
+            ) {
+                $event->forceFill([
+                    'is_live' => false,
+                    'live_clock' => null,
+                ])->save();
+                $updated++;
             }
         }
 
