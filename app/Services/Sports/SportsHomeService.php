@@ -227,6 +227,8 @@ class SportsHomeService
             'event_date' => $event->starts_at?->toDateString() ?? $event->event_date?->toDateString(),
             'starts_at' => $event->starts_at?->toIso8601String(),
             'status' => $event->status,
+            'is_live' => (bool) $event->is_live,
+            'live_clock' => $event->live_clock,
             'home_team' => $event->home_team,
             'away_team' => $event->away_team,
             'home_badge_url' => $event->home_badge_url,

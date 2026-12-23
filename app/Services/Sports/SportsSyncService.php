@@ -197,6 +197,26 @@ class SportsSyncService
             return;
         }
 
+        // Preserve live ESPN scores/status when the regular SportsDB sync runs.
+        $incomingIds = array_column($rows, 'sportsdb_id');
+        $liveRows = SportsEvent::query()
+            ->whereIn('sportsdb_id', $incomingIds)
+            ->where('is_live', true)
+            ->get(['sportsdb_id', 'status', 'home_score', 'away_score'])
+            ->keyBy('sportsdb_id');
+
+        if ($liveRows->isNotEmpty()) {
+            foreach ($rows as &$row) {
+                $live = $liveRows->get($row['sportsdb_id']);
+                if ($live !== null) {
+                    $row['status'] = $live->status;
+                    $row['home_score'] = $live->home_score;
+                    $row['away_score'] = $live->away_score;
+                }
+            }
+            unset($row);
+        }
+
         SportsEvent::query()->upsert(
             $rows,
             ['sportsdb_id'],

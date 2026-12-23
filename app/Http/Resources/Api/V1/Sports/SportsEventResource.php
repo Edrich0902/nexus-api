@@ -28,6 +28,8 @@ class SportsEventResource extends JsonResource
             'event_date' => $this->starts_at?->toDateString() ?? $this->event_date?->toDateString(),
             'starts_at' => $this->starts_at?->toIso8601String(),
             'status' => $this->status,
+            'is_live' => (bool) $this->is_live,
+            'live_clock' => $this->live_clock,
             'home_team' => $this->home_team,
             'away_team' => $this->away_team,
             'home_badge_url' => $this->home_badge_url,

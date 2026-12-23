@@ -4,6 +4,7 @@ use App\Jobs\F1\SyncF1ChampionshipJob;
 use App\Jobs\F1\SyncF1SeasonJob;
 use App\Jobs\F1\SyncF1SessionDetailJob;
 use App\Jobs\Github\SyncAllGithubUsersJob;
+use App\Jobs\Sports\SyncEspnLiveScoresJob;
 use App\Jobs\Sports\SyncFootballStandingsJob;
 use App\Jobs\Sports\SyncSportsDayJob;
 use App\Jobs\Sports\SyncSportsFixturesJob;
@@ -32,6 +33,10 @@ Schedule::job(new SyncAllGithubUsersJob)->everyThreeHours();
 Schedule::job(new SyncSportsFixturesJob)
     ->everyTwoHours()
     ->withoutOverlapping(30);
+
+Schedule::job(new SyncEspnLiveScoresJob)
+    ->everyTwoMinutes()
+    ->withoutOverlapping(2);
 
 Schedule::job(new SyncSportsDayJob)
     ->cron('25 */6 * * *')
