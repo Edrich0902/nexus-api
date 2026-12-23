@@ -33,6 +33,16 @@ class AdminOpsController extends Controller
         return response()->json($this->ops->failedJobs($perPage));
     }
 
+    public function showFailedJob(string $uuid): JsonResponse
+    {
+        $job = $this->ops->failedJob($uuid);
+        if ($job === null) {
+            return response()->json(['message' => 'Failed job not found.'], 404);
+        }
+
+        return response()->json($job);
+    }
+
     public function retryFailedJob(string $uuid): JsonResponse
     {
         $this->ops->retryFailedJob($uuid);
@@ -45,14 +55,5 @@ class AdminOpsController extends Controller
         $this->ops->forgetFailedJob($uuid);
 
         return response()->json(['message' => 'Failed job forgotten.', 'uuid' => $uuid]);
-    }
-
-    public function recentJobs(Request $request): JsonResponse
-    {
-        $limit = min(100, max(1, (int) $request->integer('limit', 40)));
-
-        return response()->json([
-            'data' => $this->ops->recentJobs($limit),
-        ]);
     }
 }
