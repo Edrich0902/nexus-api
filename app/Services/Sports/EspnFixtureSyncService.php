@@ -225,7 +225,8 @@ class EspnFixtureSyncService
     private function norm(?string $value): string
     {
         $s = mb_strtolower(trim((string) $value));
-        $s = (string) preg_replace('/\b(fc|cf|afc|sc|ac|as|bv|sv|rb|club|deportivo|football club)\b/u', '', $s);
+        $s = str_replace('&', ' and ', $s);
+        $s = (string) preg_replace('/\b(and|fc|cf|afc|sc|ac|as|bv|sv|rb|club|deportivo|football club)\b/u', '', $s);
 
         return trim((string) preg_replace('/[^a-z0-9]+/', ' ', $s));
     }
