@@ -25,6 +25,7 @@ class MatchdayService
 
     public function __construct(
         private readonly EspnIntegration $espn,
+        private readonly SportsExternalStatsService $externalStats,
     ) {}
 
     /**
@@ -385,7 +386,20 @@ class MatchdayService
             ->orderByDesc('synced_at')
             ->first();
 
-        if ($standing === null || ! is_array($standing->rows) || $standing->rows === []) {
+        $standingRows = is_array($standing?->rows) ? $standing->rows : [];
+        $season = $standing?->season;
+        if (count($standingRows) <= 5) {
+            $espnPath = $this->externalStats->espnPathForLeague($event->league);
+            if ($espnPath !== null) {
+                $espn = $this->externalStats->leagueStandings($espnPath);
+                if ($espn['rows'] !== []) {
+                    $standingRows = $this->externalStats->mergeStandings($espn['rows'], $standingRows);
+                    $season = $espn['season'] ?? $season;
+                }
+            }
+        }
+
+        if ($standingRows === []) {
             return null;
         }
 
@@ -403,7 +417,7 @@ class MatchdayService
         $focusedAway = $this->norm($event->away_team);
 
         $rows = [];
-        foreach ($standing->rows as $raw) {
+        foreach ($standingRows as $raw) {
             if (! is_array($raw)) {
                 continue;
             }
@@ -485,7 +499,7 @@ class MatchdayService
         }
 
         return [
-            'season' => $standing->season,
+            'season' => $season,
             'league_name' => $event->league_name ?? $event->league?->name,
             'rows' => $final,
         ];

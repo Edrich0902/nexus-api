@@ -199,6 +199,121 @@ class EspnIntegration
     }
 
     /**
+     * Keyless ESPN Core API team athletes fallback (used for rugby, where site roster returns []).
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function coreTeamRoster(string $path, string $teamId): array
+    {
+        if (! ctype_digit($teamId)) {
+            return [];
+        }
+
+        $parts = explode('/', ltrim($path, '/'), 2);
+        if (count($parts) !== 2) {
+            return [];
+        }
+        [$sport, $league] = $parts;
+        $years = [now()->year, now()->year - 1];
+
+        $refs = [];
+        foreach ($years as $year) {
+            $url = 'https://sports.core.api.espn.com/v2/sports/'.rawurlencode($sport).'/leagues/'.rawurlencode($league)."/seasons/{$year}/teams/{$teamId}/athletes";
+            try {
+                $response = Http::timeout(8)
+                    ->withHeaders(['User-Agent' => 'Mozilla/5.0 (compatible; NexusHub/1.0)'])
+                    ->get($url, ['limit' => 60]);
+
+                if (! $response->successful()) {
+                    continue;
+                }
+
+                $items = $response->json('items');
+                if (! is_array($items) || $items === []) {
+                    continue;
+                }
+
+                foreach (array_slice($items, 0, 50) as $item) {
+                    $ref = is_array($item) ? ($item['$ref'] ?? null) : null;
+                    if (! is_string($ref) || $ref === '') {
+                        continue;
+                    }
+                    $https = preg_replace('/^http:\/\//i', 'https://', $ref) ?? $ref;
+                    if (parse_url($https, PHP_URL_HOST) === 'sports.core.api.espn.com') {
+                        $refs[] = $https;
+                    }
+                }
+                if ($refs !== []) {
+                    break;
+                }
+            } catch (\Throwable $e) {
+                Log::debug('ESPN core team roster index failed', ['path' => $path, 'team' => $teamId, 'year' => $year, 'error' => $e->getMessage()]);
+            }
+        }
+
+        if ($refs === []) {
+            return [];
+        }
+
+        try {
+            $responses = Http::pool(fn ($pool) => array_map(
+                fn (string $url) => $pool->timeout(8)
+                    ->withHeaders(['User-Agent' => 'Mozilla/5.0 (compatible; NexusHub/1.0)'])
+                    ->get($url),
+                $refs,
+            ));
+
+            $out = [];
+            foreach ($responses as $res) {
+                if ($res instanceof \Illuminate\Http\Client\Response && $res->successful()) {
+                    $data = $res->json();
+                    if (is_array($data)) {
+                        $out[] = $data;
+                    }
+                }
+            }
+
+            return $out;
+        } catch (\Throwable $e) {
+            Log::debug('ESPN core team roster pool failed', ['path' => $path, 'team' => $teamId, 'error' => $e->getMessage()]);
+
+            return [];
+        }
+    }
+
+    /**
+     * Keyless ESPN team schedule (past results + upcoming fixtures).
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function teamSchedule(string $path, string $teamId): array
+    {
+        if (! ctype_digit($teamId)) {
+            return [];
+        }
+
+        $url = self::BASE_URL.'/'.ltrim($path, '/')."/teams/{$teamId}/schedule";
+
+        try {
+            $response = Http::timeout(8)
+                ->withHeaders(['User-Agent' => 'Mozilla/5.0 (compatible; NexusHub/1.0)'])
+                ->get($url);
+
+            if (! $response->successful()) {
+                return [];
+            }
+
+            $events = $response->json('events');
+
+            return is_array($events) ? array_values(array_filter($events, 'is_array')) : [];
+        } catch (\Throwable $e) {
+            Log::debug('ESPN team schedule request failed', ['path' => $path, 'team' => $teamId, 'error' => $e->getMessage()]);
+
+            return [];
+        }
+    }
+
+    /**
      * Keyless ESPN athlete career/season stats JSON.
      *
      * @return array<string, mixed>

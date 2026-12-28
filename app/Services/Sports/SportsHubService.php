@@ -203,6 +203,23 @@ class SportsHubService
             $roster = $espnPath !== null && $canonicalName !== ''
                 ? $this->externalStats->augmentedRoster($espnPath, $canonicalName, $sportsDbRoster)
                 : $sportsDbRoster;
+
+            // Augment team fixtures & results from ESPN schedule (and SportsDB fallback) when local DB is sparse.
+            if ($espnPath !== null && $canonicalName !== '') {
+                $extSchedule = $this->externalStats->teamSchedule(
+                    $espnPath,
+                    $canonicalName,
+                    (string) ($profile['sport_slug'] ?? ''),
+                    is_string($profile['league_name'] ?? null) ? $profile['league_name'] : null,
+                );
+                $upcoming = $this->mergeScheduleLists($upcoming, $extSchedule['upcoming'], ascending: true);
+                $results = $this->mergeScheduleLists($results, $extSchedule['results'], ascending: false);
+            }
+            if (($upcoming === [] || $results === []) && is_int($teamDbId) && $teamDbId > 0) {
+                $sdbSched = $this->fetchCachedSportsDbSchedule($teamDbId, (string) ($profile['sport_slug'] ?? ''));
+                $upcoming = $this->mergeScheduleLists($upcoming, $sdbSched['upcoming'], ascending: true);
+                $results = $this->mergeScheduleLists($results, $sdbSched['results'], ascending: false);
+            }
         }
 
         $playerStats = [];
@@ -609,6 +626,88 @@ class SportsHubService
         }
 
         return null;
+    }
+
+    /**
+     * Merge local DB events with external schedule items, keeping local rows (with real DB IDs) on matching date+opponent.
+     *
+     * @param  list<array<string, mixed>>  $local
+     * @param  list<array<string, mixed>>  $external
+     * @return list<array<string, mixed>>
+     */
+    private function mergeScheduleLists(array $local, array $external, bool $ascending): array
+    {
+        if ($external === []) {
+            return $local;
+        }
+
+        $seen = [];
+        foreach ($local as $item) {
+            $date = substr((string) ($item['event_date'] ?? $item['starts_at'] ?? ''), 0, 10);
+            $key = $date.'|'.mb_strtolower((string) ($item['home_team'] ?? '')).'|'.mb_strtolower((string) ($item['away_team'] ?? ''));
+            $seen[$key] = true;
+        }
+
+        $merged = $local;
+        foreach ($external as $item) {
+            $date = substr((string) ($item['event_date'] ?? $item['starts_at'] ?? ''), 0, 10);
+            $key = $date.'|'.mb_strtolower((string) ($item['home_team'] ?? '')).'|'.mb_strtolower((string) ($item['away_team'] ?? ''));
+            if (! isset($seen[$key])) {
+                $seen[$key] = true;
+                $merged[] = $item;
+            }
+        }
+
+        usort($merged, fn (array $a, array $b): int => $ascending
+            ? strcmp((string) ($a['starts_at'] ?? ''), (string) ($b['starts_at'] ?? ''))
+            : strcmp((string) ($b['starts_at'] ?? ''), (string) ($a['starts_at'] ?? '')));
+
+        return array_slice($merged, 0, 12);
+    }
+
+    /**
+     * @return array{upcoming: list<array<string, mixed>>, results: list<array<string, mixed>>}
+     */
+    private function fetchCachedSportsDbSchedule(int $teamDbId, string $sportSlug): array
+    {
+        return Cache::remember("sports:sdb:schedule:{$teamDbId}", 900, function () use ($teamDbId, $sportSlug): array {
+            $mapEvent = fn (array $e): array => [
+                'id' => 0,
+                'sportsdb_id' => isset($e['idEvent']) ? (int) $e['idEvent'] : 0,
+                'sports_league_id' => null,
+                'sport_slug' => $sportSlug,
+                'name' => (string) ($e['strEvent'] ?? ''),
+                'league_name' => $e['strLeague'] ?? null,
+                'league_badge_url' => null,
+                'starts_at' => $e['strTimestamp'] ?? $e['dateEvent'] ?? null,
+                'event_date' => $e['dateEvent'] ?? null,
+                'home_team' => $e['strHomeTeam'] ?? null,
+                'away_team' => $e['strAwayTeam'] ?? null,
+                'home_badge_url' => $e['strHomeTeamBadge'] ?? null,
+                'away_badge_url' => $e['strAwayTeamBadge'] ?? null,
+                'home_score' => isset($e['intHomeScore']) && is_numeric($e['intHomeScore']) ? (int) $e['intHomeScore'] : null,
+                'away_score' => isset($e['intAwayScore']) && is_numeric($e['intAwayScore']) ? (int) $e['intAwayScore'] : null,
+                'is_live' => false,
+                'live_clock' => null,
+                'status' => (string) ($e['strStatus'] ?? ''),
+                'venue' => $e['strVenue'] ?? null,
+                'country' => $e['strCountry'] ?? null,
+            ];
+
+            try {
+                $upcoming = array_map($mapEvent, $this->sportsDb->nextTeamEvents($teamDbId));
+            } catch (\Throwable) {
+                $upcoming = [];
+            }
+
+            try {
+                $results = array_map($mapEvent, $this->sportsDb->lastTeamEvents($teamDbId));
+            } catch (\Throwable) {
+                $results = [];
+            }
+
+            return ['upcoming' => $upcoming, 'results' => $results];
+        });
     }
 
     /**
