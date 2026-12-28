@@ -42,21 +42,28 @@ class SportsExternalStatsService
                 }
             }
 
+            $rawForm = isset($stats['overall']) ? (string) $stats['overall'] : '';
             $rows[] = [
                 'intRank' => (int) ($stats['rank'] ?? ($idx + 1)),
                 'strTeam' => (string) ($team['displayName'] ?? $team['name'] ?? 'Unknown'),
                 'strBadge' => $team['logos'][0]['href'] ?? null,
+                'strGroup' => is_string($entry['_group'] ?? null) ? $entry['_group'] : null,
                 'intPlayed' => (string) ($stats['gamesPlayed'] ?? '0'),
                 'intWin' => (string) ($stats['wins'] ?? '0'),
                 'intDraw' => (string) ($stats['ties'] ?? $stats['draws'] ?? '0'),
                 'intLoss' => (string) ($stats['losses'] ?? '0'),
                 'intGoalDifference' => (string) ($stats['pointDifferential'] ?? $stats['pointsDifference'] ?? '0'),
                 'intPoints' => (string) ($stats['points'] ?? '0'),
-                'strForm' => isset($stats['overall']) ? (string) $stats['overall'] : null,
+                // ESPN 'overall' is a W-D-L record string (e.g. "9-2-1"), not W/D/L form chars.
+                'strForm' => preg_match('/^[WDL]+$/i', $rawForm) === 1 ? strtoupper($rawForm) : null,
             ];
         }
 
-        usort($rows, fn (array $a, array $b): int => $a['intRank'] <=> $b['intRank']);
+        usort($rows, function (array $a, array $b): int {
+            $gCmp = strcmp((string) ($a['strGroup'] ?? ''), (string) ($b['strGroup'] ?? ''));
+
+            return $gCmp !== 0 ? $gCmp : ($a['intRank'] <=> $b['intRank']);
+        });
 
         $result = [
             'season' => $payload['season'],
@@ -209,7 +216,7 @@ class SportsExternalStatsService
      */
     public function teamSchedule(string $espnPath, string $teamName, string $sportSlug, ?string $leagueName = null): array
     {
-        $cacheKey = 'sports:espn:schedule:'.md5($espnPath.'|'.mb_strtolower($teamName));
+        $cacheKey = 'sports:espn:schedule:v2:'.md5($espnPath.'|'.mb_strtolower($teamName));
         $cached = Cache::get($cacheKey);
         if (is_array($cached) && (($cached['upcoming'] ?? []) !== [] || ($cached['results'] ?? []) !== [])) {
             return $cached;

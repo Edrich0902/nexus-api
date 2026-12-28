@@ -44,6 +44,63 @@ class EspnIntegration
     }
 
     /**
+     * Fetch ESPN scoreboard events across a date range by fanning out single-date
+     * ?dates=YYYYMMDD requests concurrently (ESPN rejects YYYYMMDD-YYYYMMDD on soccer).
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function scoreboardRange(string $path, \DateTimeInterface $from, \DateTimeInterface $to): array
+    {
+        $url = self::BASE_URL.'/'.ltrim($path, '/').'/scoreboard';
+        $dates = [];
+        $cursor = \Illuminate\Support\Carbon::instance($from)->startOfDay();
+        $end = \Illuminate\Support\Carbon::instance($to)->startOfDay();
+
+        // Cap at 45 days to stay polite and bounded inside queue workers.
+        while ($cursor->lte($end) && count($dates) < 45) {
+            $dates[] = $cursor->format('Ymd');
+            $cursor->addDay();
+        }
+
+        if ($dates === []) {
+            return [];
+        }
+
+        try {
+            $responses = Http::pool(fn ($pool) => array_map(
+                fn (string $date) => $pool->timeout(8)
+                    ->withHeaders(['User-Agent' => 'Mozilla/5.0 (compatible; NexusHub/1.0)'])
+                    ->get($url, ['dates' => $date]),
+                $dates,
+            ));
+
+            $byId = [];
+            foreach ($responses as $res) {
+                if (! $res instanceof \Illuminate\Http\Client\Response || ! $res->successful()) {
+                    continue;
+                }
+                $events = $res->json('events');
+                if (! is_array($events)) {
+                    continue;
+                }
+                foreach ($events as $ev) {
+                    if (! is_array($ev)) {
+                        continue;
+                    }
+                    $key = isset($ev['id']) ? (string) $ev['id'] : md5((string) json_encode($ev));
+                    $byId[$key] = $ev;
+                }
+            }
+
+            return array_values($byId);
+        } catch (\Throwable $e) {
+            Log::debug('ESPN scoreboard range pool failed', ['path' => $path, 'error' => $e->getMessage()]);
+
+            return [];
+        }
+    }
+
+    /**
      * @return array{season: ?string, entries: list<array<string, mixed>>}
      */
     public function standings(string $path): array
@@ -65,13 +122,36 @@ class EspnIntegration
                 : (is_string($data['children'][0]['season']['displayName'] ?? null)
                     ? $data['children'][0]['season']['displayName']
                     : null);
-            $entries = $data['children'][0]['standings']['entries']
-                ?? $data['standings']['entries']
-                ?? [];
+            $entries = [];
+            $children = is_array($data['children'] ?? null) ? $data['children'] : [];
+            if ($children !== []) {
+                $multiGroup = count($children) > 1;
+                foreach ($children as $child) {
+                    if (! is_array($child)) {
+                        continue;
+                    }
+                    $groupName = $multiGroup && is_string($child['name'] ?? null) ? $child['name'] : null;
+                    foreach ((array) ($child['standings']['entries'] ?? []) as $entry) {
+                        if (! is_array($entry)) {
+                            continue;
+                        }
+                        if ($groupName !== null) {
+                            $entry['_group'] = $groupName;
+                        }
+                        $entries[] = $entry;
+                    }
+                }
+            } else {
+                foreach ((array) ($data['standings']['entries'] ?? []) as $entry) {
+                    if (is_array($entry)) {
+                        $entries[] = $entry;
+                    }
+                }
+            }
 
             return [
                 'season' => $season,
-                'entries' => is_array($entries) ? array_values(array_filter($entries, 'is_array')) : [],
+                'entries' => $entries,
             ];
         } catch (\Throwable $e) {
             Log::debug('ESPN standings request failed', ['path' => $path, 'error' => $e->getMessage()]);
@@ -289,29 +369,44 @@ class EspnIntegration
      */
     public function teamSchedule(string $path, string $teamId): array
     {
-        if (! ctype_digit($teamId)) {
+        $cleanPath = ltrim($path, '/');
+        if (! ctype_digit($teamId) || str_starts_with($cleanPath, 'rugby/')) {
             return [];
         }
 
-        $url = self::BASE_URL.'/'.ltrim($path, '/')."/teams/{$teamId}/schedule";
+        $url = self::BASE_URL.'/'.$cleanPath."/teams/{$teamId}/schedule";
+        $headers = ['User-Agent' => 'Mozilla/5.0 (compatible; NexusHub/1.0)'];
 
-        try {
-            $response = Http::timeout(8)
-                ->withHeaders(['User-Agent' => 'Mozilla/5.0 (compatible; NexusHub/1.0)'])
-                ->get($url);
+        // ESPN returns completed results by default and upcoming fixtures under ?fixture=true.
+        $byId = [];
+        foreach ([[], ['fixture' => 'true']] as $query) {
+            try {
+                $response = Http::timeout(8)
+                    ->withHeaders($headers)
+                    ->get($url, $query);
 
-            if (! $response->successful()) {
-                return [];
+                if (! $response->successful()) {
+                    continue;
+                }
+
+                $events = $response->json('events');
+                if (! is_array($events)) {
+                    continue;
+                }
+
+                foreach ($events as $ev) {
+                    if (! is_array($ev)) {
+                        continue;
+                    }
+                    $key = isset($ev['id']) ? (string) $ev['id'] : md5((string) json_encode($ev));
+                    $byId[$key] = $ev;
+                }
+            } catch (\Throwable $e) {
+                Log::debug('ESPN team schedule request failed', ['path' => $path, 'team' => $teamId, 'query' => $query, 'error' => $e->getMessage()]);
             }
-
-            $events = $response->json('events');
-
-            return is_array($events) ? array_values(array_filter($events, 'is_array')) : [];
-        } catch (\Throwable $e) {
-            Log::debug('ESPN team schedule request failed', ['path' => $path, 'team' => $teamId, 'error' => $e->getMessage()]);
-
-            return [];
         }
+
+        return array_values($byId);
     }
 
     /**

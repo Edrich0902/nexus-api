@@ -7,6 +7,7 @@ use App\Jobs\F1\SyncF1SessionDetailJob;
 use App\Jobs\Github\SyncAllGithubUsersJob;
 use App\Jobs\Sports\SyncEspnLiveScoresJob;
 use App\Jobs\Sports\SyncFootballStandingsJob;
+use App\Jobs\Sports\SyncRugbyStandingsJob;
 use App\Jobs\Sports\SyncSportsDayJob;
 use App\Jobs\Sports\SyncSportsFixturesJob;
 use App\Jobs\Sports\SyncSportsLeaguesJob;
@@ -45,6 +46,10 @@ Schedule::job(new SyncSportsDayJob)
 
 Schedule::job(new SyncFootballStandingsJob)
     ->dailyAt('05:20')
+    ->withoutOverlapping(30);
+
+Schedule::job(new SyncRugbyStandingsJob)
+    ->dailyAt('05:35')
     ->withoutOverlapping(30);
 
 Schedule::job(new SyncSportsLeaguesJob)

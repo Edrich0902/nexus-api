@@ -4,6 +4,7 @@ namespace App\Services\Sports;
 
 use App\Jobs\Sports\RebuildSportsHomeSnapshotJob;
 use App\Jobs\Sports\SyncFootballStandingsJob;
+use App\Jobs\Sports\SyncRugbyStandingsJob;
 use App\Jobs\Sports\SyncSportsDayJob;
 use App\Jobs\Sports\SyncSportsFixturesJob;
 use App\Jobs\Sports\SyncSportsLeaguesJob;
@@ -22,7 +23,7 @@ class SportsSyncDispatcher
             'leagues' => SyncSportsLeaguesJob::dispatch(),
             'fixtures' => SyncSportsFixturesJob::dispatch(),
             'day' => SyncSportsDayJob::dispatch(),
-            'standings' => SyncFootballStandingsJob::dispatch(),
+            'standings' => $this->dispatchStandings(),
             'home' => RebuildSportsHomeSnapshotJob::dispatch(),
             default => $this->dispatchAll(),
         };
@@ -36,6 +37,13 @@ class SportsSyncDispatcher
         SyncSportsFixturesJob::dispatch();
         SyncSportsDayJob::dispatch();
         SyncFootballStandingsJob::dispatch();
+        SyncRugbyStandingsJob::dispatch();
+    }
+
+    private function dispatchStandings(): void
+    {
+        SyncFootballStandingsJob::dispatch();
+        SyncRugbyStandingsJob::dispatch();
     }
 
     private function leaguesAreFresh(): bool
