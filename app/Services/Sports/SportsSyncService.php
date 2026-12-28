@@ -506,9 +506,9 @@ class SportsSyncService
                 SportsStanding::query()->updateOrCreate(
                     [
                         'sports_league_id' => $league->id,
-                        'season' => $season ?? 'current',
                     ],
                     [
+                        'season' => $season ?? 'current',
                         'rows' => $rows,
                         'synced_at' => now(),
                     ],

@@ -20,44 +20,51 @@ class SportsExternalStatsService
      */
     public function leagueStandings(string $path): array
     {
-        return Cache::remember('sports:espn:standings:'.md5($path), 900, function () use ($path): array {
-            $payload = $this->espn->standings($path);
-            $entries = $payload['entries'];
-            if ($entries === []) {
-                return ['season' => null, 'rows' => []];
-            }
+        $cacheKey = 'sports:espn:standings:'.md5($path);
+        $cached = Cache::get($cacheKey);
+        if (is_array($cached) && ($cached['rows'] ?? []) !== []) {
+            return $cached;
+        }
 
-            $rows = [];
-            foreach ($entries as $idx => $entry) {
-                $team = is_array($entry['team'] ?? null) ? $entry['team'] : [];
-                $stats = [];
-                foreach ((array) ($entry['stats'] ?? []) as $s) {
-                    if (is_array($s) && is_string($s['name'] ?? null)) {
-                        $stats[$s['name']] = $s['displayValue'] ?? $s['value'] ?? null;
-                    }
+        $payload = $this->espn->standings($path);
+        $entries = $payload['entries'];
+        if ($entries === []) {
+            return ['season' => null, 'rows' => []];
+        }
+
+        $rows = [];
+        foreach ($entries as $idx => $entry) {
+            $team = is_array($entry['team'] ?? null) ? $entry['team'] : [];
+            $stats = [];
+            foreach ((array) ($entry['stats'] ?? []) as $s) {
+                if (is_array($s) && is_string($s['name'] ?? null)) {
+                    $stats[$s['name']] = $s['displayValue'] ?? $s['value'] ?? null;
                 }
-
-                $rows[] = [
-                    'intRank' => (int) ($stats['rank'] ?? ($idx + 1)),
-                    'strTeam' => (string) ($team['displayName'] ?? $team['name'] ?? 'Unknown'),
-                    'strBadge' => $team['logos'][0]['href'] ?? null,
-                    'intPlayed' => (string) ($stats['gamesPlayed'] ?? '0'),
-                    'intWin' => (string) ($stats['wins'] ?? '0'),
-                    'intDraw' => (string) ($stats['ties'] ?? $stats['draws'] ?? '0'),
-                    'intLoss' => (string) ($stats['losses'] ?? '0'),
-                    'intGoalDifference' => (string) ($stats['pointDifferential'] ?? $stats['pointsDifference'] ?? '0'),
-                    'intPoints' => (string) ($stats['points'] ?? '0'),
-                    'strForm' => isset($stats['overall']) ? (string) $stats['overall'] : null,
-                ];
             }
 
-            usort($rows, fn (array $a, array $b): int => $a['intRank'] <=> $b['intRank']);
-
-            return [
-                'season' => $payload['season'],
-                'rows' => $rows,
+            $rows[] = [
+                'intRank' => (int) ($stats['rank'] ?? ($idx + 1)),
+                'strTeam' => (string) ($team['displayName'] ?? $team['name'] ?? 'Unknown'),
+                'strBadge' => $team['logos'][0]['href'] ?? null,
+                'intPlayed' => (string) ($stats['gamesPlayed'] ?? '0'),
+                'intWin' => (string) ($stats['wins'] ?? '0'),
+                'intDraw' => (string) ($stats['ties'] ?? $stats['draws'] ?? '0'),
+                'intLoss' => (string) ($stats['losses'] ?? '0'),
+                'intGoalDifference' => (string) ($stats['pointDifferential'] ?? $stats['pointsDifference'] ?? '0'),
+                'intPoints' => (string) ($stats['points'] ?? '0'),
+                'strForm' => isset($stats['overall']) ? (string) $stats['overall'] : null,
             ];
-        });
+        }
+
+        usort($rows, fn (array $a, array $b): int => $a['intRank'] <=> $b['intRank']);
+
+        $result = [
+            'season' => $payload['season'],
+            'rows' => $rows,
+        ];
+        Cache::put($cacheKey, $result, 900);
+
+        return $result;
     }
 
     /**
@@ -112,17 +119,15 @@ class SportsExternalStatsService
      */
     public function augmentedRoster(string $espnPath, string $teamName, array $sportsDbRoster = []): array
     {
-        $espnRoster = Cache::remember(
-            'sports:espn:roster:'.md5($espnPath.'|'.mb_strtolower($teamName)),
-            43200,
-            function () use ($espnPath, $teamName): array {
-                $teamId = $this->resolveEspnTeamId($espnPath, $teamName);
-                if ($teamId === null) {
-                    return [];
-                }
-
+        $cacheKey = 'sports:espn:roster:'.md5($espnPath.'|'.mb_strtolower($teamName));
+        $cached = Cache::get($cacheKey);
+        if (is_array($cached) && $cached !== []) {
+            $espnRoster = $cached;
+        } else {
+            $espnRoster = [];
+            $teamId = $this->resolveEspnTeamId($espnPath, $teamName);
+            if ($teamId !== null) {
                 $raw = $this->espn->teamRoster($espnPath, $teamId);
-                $out = [];
                 foreach ($raw as $p) {
                     $name = trim((string) ($p['displayName'] ?? $p['fullName'] ?? ''));
                     if ($name === '') {
@@ -136,7 +141,7 @@ class SportsExternalStatsService
                         : (is_string($p['citizenship'] ?? null) ? $p['citizenship'] : '');
                     $thumb = is_array($p['headshot'] ?? null) ? ($p['headshot']['href'] ?? null) : null;
 
-                    $out[] = [
+                    $espnRoster[] = [
                         'id' => null,
                         'espn_id' => isset($p['id']) ? (string) $p['id'] : null,
                         'name' => $name,
@@ -146,10 +151,11 @@ class SportsExternalStatsService
                         'thumb_url' => is_string($thumb) && $thumb !== '' ? $thumb : null,
                     ];
                 }
-
-                return $out;
-            },
-        );
+            }
+            if ($espnRoster !== []) {
+                Cache::put($cacheKey, $espnRoster, 43200);
+            }
+        }
 
         if ($espnRoster === []) {
             return $sportsDbRoster;
@@ -357,11 +363,16 @@ class SportsExternalStatsService
 
     private function resolveEspnTeamId(string $espnPath, string $teamName): ?string
     {
-        $teams = Cache::remember(
-            'sports:espn:teams:'.md5($espnPath),
-            86400,
-            fn (): array => $this->espn->leagueTeams($espnPath),
-        );
+        $cacheKey = 'sports:espn:teams:'.md5($espnPath);
+        $cached = Cache::get($cacheKey);
+        if (is_array($cached) && $cached !== []) {
+            $teams = $cached;
+        } else {
+            $teams = $this->espn->leagueTeams($espnPath);
+            if ($teams !== []) {
+                Cache::put($cacheKey, $teams, 86400);
+            }
+        }
 
         $target = $this->normalizeTeamName($teamName);
         if ($target === '') {
