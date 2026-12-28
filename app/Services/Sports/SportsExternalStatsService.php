@@ -128,17 +128,23 @@ class SportsExternalStatsService
             $teamId = $this->resolveEspnTeamId($espnPath, $teamName);
             if ($teamId !== null) {
                 $raw = $this->espn->teamRoster($espnPath, $teamId);
+                if ($raw === []) {
+                    $raw = $this->espn->coreTeamRoster($espnPath, $teamId);
+                }
                 foreach ($raw as $p) {
                     $name = trim((string) ($p['displayName'] ?? $p['fullName'] ?? ''));
                     if ($name === '') {
                         continue;
                     }
                     $position = is_array($p['position'] ?? null)
-                        ? (string) ($p['position']['displayName'] ?? $p['position']['name'] ?? $p['position']['abbreviation'] ?? '')
+                        ? ucfirst((string) ($p['position']['displayName'] ?? $p['position']['name'] ?? $p['position']['abbreviation'] ?? ''))
                         : '';
                     $nationality = is_array($p['citizenship'] ?? null)
                         ? (string) ($p['citizenship']['name'] ?? '')
                         : (is_string($p['citizenship'] ?? null) ? $p['citizenship'] : '');
+                    if ($nationality === '' && is_array($p['birthPlace'] ?? null)) {
+                        $nationality = (string) ($p['birthPlace']['country'] ?? '');
+                    }
                     $thumb = is_array($p['headshot'] ?? null) ? ($p['headshot']['href'] ?? null) : null;
 
                     $espnRoster[] = [
@@ -197,13 +203,114 @@ class SportsExternalStatsService
     }
 
     /**
+     * Fetch ESPN team schedule split into upcoming fixtures and recent results (cached 15 min).
+     *
+     * @return array{upcoming: list<array<string, mixed>>, results: list<array<string, mixed>>}
+     */
+    public function teamSchedule(string $espnPath, string $teamName, string $sportSlug, ?string $leagueName = null): array
+    {
+        $cacheKey = 'sports:espn:schedule:'.md5($espnPath.'|'.mb_strtolower($teamName));
+        $cached = Cache::get($cacheKey);
+        if (is_array($cached) && (($cached['upcoming'] ?? []) !== [] || ($cached['results'] ?? []) !== [])) {
+            return $cached;
+        }
+
+        $teamId = $this->resolveEspnTeamId($espnPath, $teamName);
+        if ($teamId === null) {
+            return ['upcoming' => [], 'results' => []];
+        }
+
+        $events = $this->espn->teamSchedule($espnPath, $teamId);
+        if ($events === []) {
+            return ['upcoming' => [], 'results' => []];
+        }
+
+        $upcoming = [];
+        $results = [];
+        $now = now();
+
+        foreach ($events as $ev) {
+            $comp = is_array($ev['competitions'][0] ?? null) ? $ev['competitions'][0] : [];
+            $competitors = is_array($comp['competitors'] ?? null) ? $comp['competitors'] : [];
+            $home = null;
+            $away = null;
+            foreach ($competitors as $c) {
+                if (! is_array($c)) {
+                    continue;
+                }
+                if (($c['homeAway'] ?? '') === 'home') {
+                    $home = $c;
+                } elseif (($c['homeAway'] ?? '') === 'away') {
+                    $away = $c;
+                }
+            }
+            if ($home === null || $away === null) {
+                continue;
+            }
+
+            $startsAt = is_string($ev['date'] ?? null) ? $ev['date'] : null;
+            $statusType = is_array($comp['status']['type'] ?? null) ? $comp['status']['type'] : [];
+            $completed = (bool) ($statusType['completed'] ?? false);
+            $rawHomeScore = is_array($home['score'] ?? null) ? ($home['score']['value'] ?? null) : ($home['score'] ?? null);
+            $rawAwayScore = is_array($away['score'] ?? null) ? ($away['score']['value'] ?? null) : ($away['score'] ?? null);
+            $homeScore = $completed && is_numeric($rawHomeScore) ? (int) $rawHomeScore : null;
+            $awayScore = $completed && is_numeric($rawAwayScore) ? (int) $rawAwayScore : null;
+            $homeName = (string) ($home['team']['displayName'] ?? $home['team']['name'] ?? '');
+            $awayName = (string) ($away['team']['displayName'] ?? $away['team']['name'] ?? '');
+            $homeBadge = $home['team']['logos'][0]['href'] ?? ($home['team']['logo'] ?? null);
+            $awayBadge = $away['team']['logos'][0]['href'] ?? ($away['team']['logo'] ?? null);
+            $item = [
+                'id' => 0,
+                'sportsdb_id' => 0,
+                'sports_league_id' => null,
+                'sport_slug' => $sportSlug,
+                'name' => (string) ($ev['name'] ?? "{$homeName} vs {$awayName}"),
+                'league_name' => $leagueName ?? ($ev['season']['displayName'] ?? null),
+                'league_badge_url' => null,
+                'starts_at' => $startsAt,
+                'event_date' => $startsAt !== null ? substr($startsAt, 0, 10) : null,
+                'home_team' => $homeName,
+                'away_team' => $awayName,
+                'home_badge_url' => is_string($homeBadge) ? $homeBadge : null,
+                'away_badge_url' => is_string($awayBadge) ? $awayBadge : null,
+                'home_score' => $homeScore,
+                'away_score' => $awayScore,
+                'is_live' => false,
+                'live_clock' => null,
+                'status' => (string) ($statusType['shortDetail'] ?? $statusType['description'] ?? ''),
+                'venue' => is_array($comp['venue'] ?? null) ? ($comp['venue']['fullName'] ?? null) : null,
+                'country' => null,
+            ];
+
+            if ($completed || ($startsAt !== null && strtotime($startsAt) !== false && strtotime($startsAt) < $now->copy()->subHours(2)->getTimestamp())) {
+                $results[] = $item;
+            } else {
+                $upcoming[] = $item;
+            }
+        }
+
+        usort($upcoming, fn (array $a, array $b): int => strcmp((string) ($a['starts_at'] ?? ''), (string) ($b['starts_at'] ?? '')));
+        usort($results, fn (array $a, array $b): int => strcmp((string) ($b['starts_at'] ?? ''), (string) ($a['starts_at'] ?? '')));
+
+        $result = [
+            'upcoming' => array_slice($upcoming, 0, 12),
+            'results' => array_slice($results, 0, 12),
+        ];
+        if ($result['upcoming'] !== [] || $result['results'] !== []) {
+            Cache::put($cacheKey, $result, 900);
+        }
+
+        return $result;
+    }
+
+    /**
      * Cached ESPN career/season athlete statistics grouped by category.
      *
      * @return list<array<string, mixed>>
      */
     public function athleteStats(string $sport, string $espnId): array
     {
-        return Cache::remember("sports:athlete:stats:{$sport}:{$espnId}", 21600, function () use ($sport, $espnId): array {
+        return Cache::remember("sports:athlete:stats:v2:{$sport}:{$espnId}", 21600, function () use ($sport, $espnId): array {
             $raw = $this->espn->athleteStats($sport, $espnId);
             $categories = $raw['categories'] ?? [];
             if (! is_array($categories)) {
@@ -215,7 +322,12 @@ class SportsExternalStatsService
                 if (! is_array($cat)) {
                     continue;
                 }
-                $labels = array_values(array_map('strval', (array) ($cat['labels'] ?? [])));
+                $rawLabels = array_values(array_map('strval', (array) ($cat['labels'] ?? [])));
+                $displayNames = array_values(array_map('strval', (array) ($cat['displayNames'] ?? [])));
+                $labels = (count($displayNames) === count($rawLabels) && $displayNames !== [])
+                    ? array_map(fn (string $d, string $r): string => $d !== '' ? $d : $this->humanStatLabel($r), $displayNames, $rawLabels)
+                    : array_map(fn (string $r): string => $this->humanStatLabel($r), $rawLabels);
+
                 $rows = [];
                 foreach ((array) ($cat['statistics'] ?? []) as $row) {
                     if (! is_array($row)) {
@@ -245,6 +357,28 @@ class SportsExternalStatsService
 
             return $out;
         });
+    }
+
+    private function humanStatLabel(string $code): string
+    {
+        return match (strtoupper(trim($code))) {
+            'STRT' => 'Starts',
+            'APP', 'GP' => 'Apps',
+            'MIN' => 'Minutes',
+            'FC' => 'Fouls',
+            'FA' => 'Fouled',
+            'YC' => 'Yellow Cards',
+            'RC' => 'Red Cards',
+            'G' => 'Goals',
+            'A' => 'Assists',
+            'SHOT', 'SH' => 'Shots',
+            'SOG', 'ST' => 'On Target',
+            'OFF', 'OF' => 'Offsides',
+            'SV' => 'Saves',
+            'GA' => 'Goals Against',
+            'CS' => 'Clean Sheets',
+            default => $code,
+        };
     }
 
     /**

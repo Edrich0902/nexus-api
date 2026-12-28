@@ -145,6 +145,26 @@ class SportsDbIntegration
     }
 
     /**
+     * @return list<array<string, mixed>>
+     */
+    public function nextTeamEvents(int $teamId): array
+    {
+        $payload = $this->get('eventsnext.php', ['id' => $teamId])->json();
+
+        return $this->asList($payload['events'] ?? null);
+    }
+
+    /**
+     * @return list<array<string, mixed>>
+     */
+    public function lastTeamEvents(int $teamId): array
+    {
+        $payload = $this->get('eventslast.php', ['id' => $teamId])->json();
+
+        return $this->asList($payload['results'] ?? null);
+    }
+
+    /**
      * @param  array<string, scalar|null>  $query
      */
     private function get(string $endpoint, array $query = []): Response
