@@ -189,6 +189,12 @@ class SportsHubService
             $roster = $this->fetchCachedRoster($teamDbId);
         }
 
+        $playerStats = [];
+        $espnId = $profile['espn_id'] ?? null;
+        if (($profile['kind'] ?? 'team') === 'player' && is_string($espnId) && $espnId !== '') {
+            $playerStats = $this->fetchCachedAthleteStats((string) ($profile['sport_slug'] ?? 'soccer'), $espnId);
+        }
+
         return [
             'profile' => $profile,
             'standings' => $standings,
@@ -196,6 +202,7 @@ class SportsHubService
             'upcoming' => $upcoming,
             'results' => $results,
             'roster' => $roster,
+            'player_stats' => $playerStats,
         ];
     }
 
@@ -496,18 +503,28 @@ class SportsHubService
             return [
                 'kind' => 'player',
                 'sportsdb_team_id' => null,
+                'espn_id' => isset($data['idESPN']) && $data['idESPN'] !== '' ? (string) $data['idESPN'] : null,
                 'name' => $data['strPlayer'] ?? $query,
                 'badge_url' => $data['strCutout'] ?? $data['strThumb'] ?? $fallbackBadge,
-                'banner_url' => $data['strFanart1'] ?? $data['strBanner'] ?? null,
-                'jersey_url' => null,
+                'banner_url' => $data['strFanart1'] ?? $data['strFanart2'] ?? $data['strBanner'] ?? null,
+                'jersey_url' => $data['strRender'] ?? null,
                 'sport_slug' => $fallbackSport ?? strtolower((string) ($data['strSport'] ?? '')),
                 'league_name' => $fallbackLeague ?? ($data['strTeam'] ?? null),
                 'league_id' => $fallbackLeagueId,
-                'stadium' => $data['strBirthLocation'] ?? null,
+                'stadium' => $data['strTeam'] ?? ($data['strBirthLocation'] ?? null),
                 'formed_year' => $data['dateBorn'] ?? null,
                 'country' => $data['strNationality'] ?? null,
                 'description' => $data['strDescriptionEN'] ?? null,
                 'website' => $data['strWebsite'] ?? null,
+                'vitals' => [
+                    'number' => $data['strNumber'] ?? null,
+                    'position' => $data['strPosition'] ?? null,
+                    'height' => $data['strHeight'] ?? null,
+                    'weight' => $data['strWeight'] ?? null,
+                    'foot' => $data['strSide'] ?? null,
+                    'value' => $data['strSigning'] ?? null,
+                    'national_team' => $data['strTeam2'] ?? null,
+                ],
             ];
         }
 
@@ -527,6 +544,55 @@ class SportsHubService
             'description' => $data['strDescriptionEN'] ?? null,
             'website' => $data['strWebsite'] ?? null,
         ];
+    }
+
+    /**
+     * @return list<array<string, mixed>>
+     */
+    private function fetchCachedAthleteStats(string $sport, string $espnId): array
+    {
+        return Cache::remember("sports:athlete:stats:{$sport}:{$espnId}", 21600, function () use ($sport, $espnId): array {
+            $raw = $this->espn->athleteStats($sport, $espnId);
+            $categories = $raw['categories'] ?? [];
+            if (! is_array($categories)) {
+                return [];
+            }
+
+            $out = [];
+            foreach ($categories as $cat) {
+                if (! is_array($cat)) {
+                    continue;
+                }
+                $labels = array_values(array_map('strval', (array) ($cat['labels'] ?? [])));
+                $rows = [];
+                foreach ((array) ($cat['statistics'] ?? []) as $row) {
+                    if (! is_array($row)) {
+                        continue;
+                    }
+                    $season = $row['season']['displayName'] ?? $row['season']['year'] ?? null;
+                    $stats = array_values(array_map('strval', (array) ($row['stats'] ?? [])));
+                    if ($stats === []) {
+                        continue;
+                    }
+                    $rows[] = [
+                        'season' => $season !== null ? (string) $season : '—',
+                        'stats' => $stats,
+                    ];
+                }
+                if ($labels !== [] && $rows !== []) {
+                    $out[] = [
+                        'title' => (string) ($cat['displayName'] ?? $cat['name'] ?? 'Stats'),
+                        'labels' => $labels,
+                        'rows' => array_reverse($rows),
+                        'totals' => isset($cat['totals']) && is_array($cat['totals'])
+                            ? array_values(array_map('strval', $cat['totals']))
+                            : [],
+                    ];
+                }
+            }
+
+            return $out;
+        });
     }
 
     /**
