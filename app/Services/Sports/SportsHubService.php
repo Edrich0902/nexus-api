@@ -644,14 +644,14 @@ class SportsHubService
         $seen = [];
         foreach ($local as $item) {
             $date = substr((string) ($item['event_date'] ?? $item['starts_at'] ?? ''), 0, 10);
-            $key = $date.'|'.mb_strtolower((string) ($item['home_team'] ?? '')).'|'.mb_strtolower((string) ($item['away_team'] ?? ''));
+            $key = $date.'|'.$this->normTeam((string) ($item['home_team'] ?? '')).'|'.$this->normTeam((string) ($item['away_team'] ?? ''));
             $seen[$key] = true;
         }
 
         $merged = $local;
         foreach ($external as $item) {
             $date = substr((string) ($item['event_date'] ?? $item['starts_at'] ?? ''), 0, 10);
-            $key = $date.'|'.mb_strtolower((string) ($item['home_team'] ?? '')).'|'.mb_strtolower((string) ($item['away_team'] ?? ''));
+            $key = $date.'|'.$this->normTeam((string) ($item['home_team'] ?? '')).'|'.$this->normTeam((string) ($item['away_team'] ?? ''));
             if (! isset($seen[$key])) {
                 $seen[$key] = true;
                 $merged[] = $item;
@@ -665,49 +665,66 @@ class SportsHubService
         return array_slice($merged, 0, 12);
     }
 
+    private function normTeam(string $name): string
+    {
+        $s = mb_strtolower(trim($name));
+        $s = (string) preg_replace('/\b(fc|cf|afc|sc|ac|as|bv|sv|rb|club|deportivo|football club)\b/u', '', $s);
+
+        return trim((string) preg_replace('/[^a-z0-9]+/', ' ', $s));
+    }
+
     /**
      * @return array{upcoming: list<array<string, mixed>>, results: list<array<string, mixed>>}
      */
     private function fetchCachedSportsDbSchedule(int $teamDbId, string $sportSlug): array
     {
-        return Cache::remember("sports:sdb:schedule:{$teamDbId}", 900, function () use ($teamDbId, $sportSlug): array {
-            $mapEvent = fn (array $e): array => [
-                'id' => 0,
-                'sportsdb_id' => isset($e['idEvent']) ? (int) $e['idEvent'] : 0,
-                'sports_league_id' => null,
-                'sport_slug' => $sportSlug,
-                'name' => (string) ($e['strEvent'] ?? ''),
-                'league_name' => $e['strLeague'] ?? null,
-                'league_badge_url' => null,
-                'starts_at' => $e['strTimestamp'] ?? $e['dateEvent'] ?? null,
-                'event_date' => $e['dateEvent'] ?? null,
-                'home_team' => $e['strHomeTeam'] ?? null,
-                'away_team' => $e['strAwayTeam'] ?? null,
-                'home_badge_url' => $e['strHomeTeamBadge'] ?? null,
-                'away_badge_url' => $e['strAwayTeamBadge'] ?? null,
-                'home_score' => isset($e['intHomeScore']) && is_numeric($e['intHomeScore']) ? (int) $e['intHomeScore'] : null,
-                'away_score' => isset($e['intAwayScore']) && is_numeric($e['intAwayScore']) ? (int) $e['intAwayScore'] : null,
-                'is_live' => false,
-                'live_clock' => null,
-                'status' => (string) ($e['strStatus'] ?? ''),
-                'venue' => $e['strVenue'] ?? null,
-                'country' => $e['strCountry'] ?? null,
-            ];
+        $cacheKey = "sports:sdb:schedule:{$teamDbId}";
+        $cached = Cache::get($cacheKey);
+        if (is_array($cached) && (($cached['upcoming'] ?? []) !== [] || ($cached['results'] ?? []) !== [])) {
+            return $cached;
+        }
 
-            try {
-                $upcoming = array_map($mapEvent, $this->sportsDb->nextTeamEvents($teamDbId));
-            } catch (\Throwable) {
-                $upcoming = [];
-            }
+        $mapEvent = fn (array $e): array => [
+            'id' => 0,
+            'sportsdb_id' => isset($e['idEvent']) ? (int) $e['idEvent'] : 0,
+            'sports_league_id' => null,
+            'sport_slug' => $sportSlug,
+            'name' => (string) ($e['strEvent'] ?? ''),
+            'league_name' => $e['strLeague'] ?? null,
+            'league_badge_url' => null,
+            'starts_at' => $e['strTimestamp'] ?? $e['dateEvent'] ?? null,
+            'event_date' => $e['dateEvent'] ?? null,
+            'home_team' => $e['strHomeTeam'] ?? null,
+            'away_team' => $e['strAwayTeam'] ?? null,
+            'home_badge_url' => $e['strHomeTeamBadge'] ?? null,
+            'away_badge_url' => $e['strAwayTeamBadge'] ?? null,
+            'home_score' => isset($e['intHomeScore']) && is_numeric($e['intHomeScore']) ? (int) $e['intHomeScore'] : null,
+            'away_score' => isset($e['intAwayScore']) && is_numeric($e['intAwayScore']) ? (int) $e['intAwayScore'] : null,
+            'is_live' => false,
+            'live_clock' => null,
+            'status' => (string) ($e['strStatus'] ?? ''),
+            'venue' => $e['strVenue'] ?? null,
+            'country' => $e['strCountry'] ?? null,
+        ];
 
-            try {
-                $results = array_map($mapEvent, $this->sportsDb->lastTeamEvents($teamDbId));
-            } catch (\Throwable) {
-                $results = [];
-            }
+        try {
+            $upcoming = array_map($mapEvent, $this->sportsDb->nextTeamEvents($teamDbId));
+        } catch (\Throwable) {
+            $upcoming = [];
+        }
 
-            return ['upcoming' => $upcoming, 'results' => $results];
-        });
+        try {
+            $results = array_map($mapEvent, $this->sportsDb->lastTeamEvents($teamDbId));
+        } catch (\Throwable) {
+            $results = [];
+        }
+
+        $result = ['upcoming' => $upcoming, 'results' => $results];
+        if ($upcoming !== [] || $results !== []) {
+            Cache::put($cacheKey, $result, 900);
+        }
+
+        return $result;
     }
 
     /**

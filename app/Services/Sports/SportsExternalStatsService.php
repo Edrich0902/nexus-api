@@ -251,8 +251,10 @@ class SportsExternalStatsService
             $startsAt = is_string($ev['date'] ?? null) ? $ev['date'] : null;
             $statusType = is_array($comp['status']['type'] ?? null) ? $comp['status']['type'] : [];
             $completed = (bool) ($statusType['completed'] ?? false);
-            $homeScore = $completed && isset($home['score']['value']) ? (int) $home['score']['value'] : null;
-            $awayScore = $completed && isset($away['score']['value']) ? (int) $away['score']['value'] : null;
+            $rawHomeScore = is_array($home['score'] ?? null) ? ($home['score']['value'] ?? null) : ($home['score'] ?? null);
+            $rawAwayScore = is_array($away['score'] ?? null) ? ($away['score']['value'] ?? null) : ($away['score'] ?? null);
+            $homeScore = $completed && is_numeric($rawHomeScore) ? (int) $rawHomeScore : null;
+            $awayScore = $completed && is_numeric($rawAwayScore) ? (int) $rawAwayScore : null;
             $homeName = (string) ($home['team']['displayName'] ?? $home['team']['name'] ?? '');
             $awayName = (string) ($away['team']['displayName'] ?? $away['team']['name'] ?? '');
             $homeBadge = $home['team']['logos'][0]['href'] ?? ($home['team']['logo'] ?? null);
