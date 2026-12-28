@@ -1,10 +1,17 @@
 <?php
 
+use App\Http\Controllers\Api\V1\Sports\MatchdayController;
 use App\Http\Controllers\Api\V1\Sports\SportsController;
 use App\Http\Controllers\Api\V1\Sports\SportsFavoriteController;
 use Illuminate\Support\Facades\Route;
 
 Route::prefix('sports')->middleware('auth:sanctum')->group(function (): void {
+    Route::get('/matchday', [MatchdayController::class, 'index'])
+        ->middleware('throttle:sports-read');
+    Route::get('/matchday/{id}/stats', [MatchdayController::class, 'stats'])
+        ->whereNumber('id')
+        ->middleware('throttle:sports-read');
+
     Route::get('/favorites', [SportsFavoriteController::class, 'index'])
         ->middleware('throttle:sports-read');
     Route::post('/favorites', [SportsFavoriteController::class, 'store'])

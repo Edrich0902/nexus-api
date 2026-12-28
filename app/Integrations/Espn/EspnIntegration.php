@@ -78,4 +78,32 @@ class EspnIntegration
             return ['season' => null, 'entries' => []];
         }
     }
+
+    /**
+     * Keyless ESPN match summary JSON (boxscore stats, key events, gameInfo).
+     *
+     * @return array<string, mixed>
+     */
+    public function summary(string $path, string $eventId): array
+    {
+        $url = self::BASE_URL.'/'.ltrim($path, '/').'/summary';
+
+        try {
+            $response = Http::timeout(8)
+                ->withHeaders(['User-Agent' => 'Mozilla/5.0 (compatible; NexusHub/1.0)'])
+                ->get($url, ['event' => $eventId]);
+
+            if (! $response->successful()) {
+                return [];
+            }
+
+            $data = $response->json();
+
+            return is_array($data) ? $data : [];
+        } catch (\Throwable $e) {
+            Log::debug('ESPN summary request failed', ['path' => $path, 'event' => $eventId, 'error' => $e->getMessage()]);
+
+            return [];
+        }
+    }
 }
