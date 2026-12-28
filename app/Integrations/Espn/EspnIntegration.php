@@ -44,6 +44,63 @@ class EspnIntegration
     }
 
     /**
+     * Fetch ESPN scoreboard events across a date range by fanning out single-date
+     * ?dates=YYYYMMDD requests concurrently (ESPN rejects YYYYMMDD-YYYYMMDD on soccer).
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function scoreboardRange(string $path, \DateTimeInterface $from, \DateTimeInterface $to): array
+    {
+        $url = self::BASE_URL.'/'.ltrim($path, '/').'/scoreboard';
+        $dates = [];
+        $cursor = \Illuminate\Support\Carbon::instance($from)->startOfDay();
+        $end = \Illuminate\Support\Carbon::instance($to)->startOfDay();
+
+        // Cap at 45 days to stay polite and bounded inside queue workers.
+        while ($cursor->lte($end) && count($dates) < 45) {
+            $dates[] = $cursor->format('Ymd');
+            $cursor->addDay();
+        }
+
+        if ($dates === []) {
+            return [];
+        }
+
+        try {
+            $responses = Http::pool(fn ($pool) => array_map(
+                fn (string $date) => $pool->timeout(8)
+                    ->withHeaders(['User-Agent' => 'Mozilla/5.0 (compatible; NexusHub/1.0)'])
+                    ->get($url, ['dates' => $date]),
+                $dates,
+            ));
+
+            $byId = [];
+            foreach ($responses as $res) {
+                if (! $res instanceof \Illuminate\Http\Client\Response || ! $res->successful()) {
+                    continue;
+                }
+                $events = $res->json('events');
+                if (! is_array($events)) {
+                    continue;
+                }
+                foreach ($events as $ev) {
+                    if (! is_array($ev)) {
+                        continue;
+                    }
+                    $key = isset($ev['id']) ? (string) $ev['id'] : md5((string) json_encode($ev));
+                    $byId[$key] = $ev;
+                }
+            }
+
+            return array_values($byId);
+        } catch (\Throwable $e) {
+            Log::debug('ESPN scoreboard range pool failed', ['path' => $path, 'error' => $e->getMessage()]);
+
+            return [];
+        }
+    }
+
+    /**
      * @return array{season: ?string, entries: list<array<string, mixed>>}
      */
     public function standings(string $path): array

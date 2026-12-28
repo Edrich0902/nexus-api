@@ -31,9 +31,9 @@ class EspnFixtureSyncService
             return 0;
         }
 
-        $start = ($from ?? now()->subDays(14))->format('Ymd');
-        $end = ($to ?? now()->addDays(21))->format('Ymd');
-        $events = $this->espn->scoreboard($path, "{$start}-{$end}");
+        $start = $from ?? now()->subDays(14);
+        $end = $to ?? now()->addDays(21);
+        $events = $this->espn->scoreboardRange($path, $start, $end);
         if ($events === []) {
             return 0;
         }
