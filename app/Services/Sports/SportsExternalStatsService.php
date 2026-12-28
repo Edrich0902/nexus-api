@@ -47,6 +47,7 @@ class SportsExternalStatsService
                 'intRank' => (int) ($stats['rank'] ?? ($idx + 1)),
                 'strTeam' => (string) ($team['displayName'] ?? $team['name'] ?? 'Unknown'),
                 'strBadge' => $team['logos'][0]['href'] ?? null,
+                'strGroup' => is_string($entry['_group'] ?? null) ? $entry['_group'] : null,
                 'intPlayed' => (string) ($stats['gamesPlayed'] ?? '0'),
                 'intWin' => (string) ($stats['wins'] ?? '0'),
                 'intDraw' => (string) ($stats['ties'] ?? $stats['draws'] ?? '0'),
@@ -58,7 +59,11 @@ class SportsExternalStatsService
             ];
         }
 
-        usort($rows, fn (array $a, array $b): int => $a['intRank'] <=> $b['intRank']);
+        usort($rows, function (array $a, array $b): int {
+            $gCmp = strcmp((string) ($a['strGroup'] ?? ''), (string) ($b['strGroup'] ?? ''));
+
+            return $gCmp !== 0 ? $gCmp : ($a['intRank'] <=> $b['intRank']);
+        });
 
         $result = [
             'season' => $payload['season'],

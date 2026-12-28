@@ -122,13 +122,36 @@ class EspnIntegration
                 : (is_string($data['children'][0]['season']['displayName'] ?? null)
                     ? $data['children'][0]['season']['displayName']
                     : null);
-            $entries = $data['children'][0]['standings']['entries']
-                ?? $data['standings']['entries']
-                ?? [];
+            $entries = [];
+            $children = is_array($data['children'] ?? null) ? $data['children'] : [];
+            if ($children !== []) {
+                $multiGroup = count($children) > 1;
+                foreach ($children as $child) {
+                    if (! is_array($child)) {
+                        continue;
+                    }
+                    $groupName = $multiGroup && is_string($child['name'] ?? null) ? $child['name'] : null;
+                    foreach ((array) ($child['standings']['entries'] ?? []) as $entry) {
+                        if (! is_array($entry)) {
+                            continue;
+                        }
+                        if ($groupName !== null) {
+                            $entry['_group'] = $groupName;
+                        }
+                        $entries[] = $entry;
+                    }
+                }
+            } else {
+                foreach ((array) ($data['standings']['entries'] ?? []) as $entry) {
+                    if (is_array($entry)) {
+                        $entries[] = $entry;
+                    }
+                }
+            }
 
             return [
                 'season' => $season,
-                'entries' => is_array($entries) ? array_values(array_filter($entries, 'is_array')) : [],
+                'entries' => $entries,
             ];
         } catch (\Throwable $e) {
             Log::debug('ESPN standings request failed', ['path' => $path, 'error' => $e->getMessage()]);
