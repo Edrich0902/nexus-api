@@ -11,6 +11,18 @@ use Illuminate\Support\Facades\Cache;
 
 class MatchdayService
 {
+    private const EXCLUDED_UPCOMING_STATUSES = [
+        'match finished',
+        'finished',
+        'ft',
+        'aet',
+        'pen',
+        'final',
+        'postponed',
+        'cancelled',
+        'abandoned',
+    ];
+
     public function __construct(
         private readonly EspnIntegration $espn,
     ) {}
@@ -32,6 +44,10 @@ class MatchdayService
             ->with('league')
             ->where('is_live', false)
             ->where('starts_at', '>=', now()->subMinutes(10))
+            ->where(function ($q): void {
+                $q->whereNull('status')
+                    ->orWhereNotIn(\Illuminate\Support\Facades\DB::raw('LOWER(status)'), self::EXCLUDED_UPCOMING_STATUSES);
+            })
             ->orderBy('starts_at')
             ->limit(12)
             ->get();
