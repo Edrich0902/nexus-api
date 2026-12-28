@@ -114,6 +114,10 @@ class EspnIntegration
      */
     public function athleteStats(string $sport, string $athleteId): array
     {
+        if (! ctype_digit($athleteId)) {
+            return [];
+        }
+
         $espnSport = match (strtolower($sport)) {
             'football', 'soccer' => 'soccer',
             'rugby', 'rugby union' => 'rugby',
@@ -122,7 +126,7 @@ class EspnIntegration
             default => strtolower($sport),
         };
 
-        $url = "https://site.web.api.espn.com/apis/common/v3/sports/{$espnSport}/athletes/{$athleteId}/stats";
+        $url = 'https://site.web.api.espn.com/apis/common/v3/sports/'.rawurlencode($espnSport)."/athletes/{$athleteId}/stats";
 
         try {
             $response = Http::timeout(8)
