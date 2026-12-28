@@ -106,4 +106,44 @@ class EspnIntegration
             return [];
         }
     }
+
+    /**
+     * Keyless ESPN athlete career/season stats JSON.
+     *
+     * @return array<string, mixed>
+     */
+    public function athleteStats(string $sport, string $athleteId): array
+    {
+        if (! ctype_digit($athleteId)) {
+            return [];
+        }
+
+        $espnSport = match (strtolower($sport)) {
+            'football', 'soccer' => 'soccer',
+            'rugby', 'rugby union' => 'rugby',
+            'golf' => 'golf',
+            'tennis' => 'tennis',
+            default => strtolower($sport),
+        };
+
+        $url = 'https://site.web.api.espn.com/apis/common/v3/sports/'.rawurlencode($espnSport)."/athletes/{$athleteId}/stats";
+
+        try {
+            $response = Http::timeout(8)
+                ->withHeaders(['User-Agent' => 'Mozilla/5.0 (compatible; NexusHub/1.0)'])
+                ->get($url);
+
+            if (! $response->successful()) {
+                return [];
+            }
+
+            $data = $response->json();
+
+            return is_array($data) ? $data : [];
+        } catch (\Throwable $e) {
+            Log::debug('ESPN athlete stats request failed', ['sport' => $sport, 'athlete' => $athleteId, 'error' => $e->getMessage()]);
+
+            return [];
+        }
+    }
 }
