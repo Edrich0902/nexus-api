@@ -104,6 +104,7 @@ class SportsOverviewService
                         }
                     }
 
+                    $hasGroups = $rows !== [] && ! empty($rows[0]['strGroup'] ?? null);
                     $rows = array_map(function ($row) {
                         if (is_array($row) && empty($row['strBadge'])) {
                             $badge = $row['strTeamBadge'] ?? $row['badge_url'] ?? null;
@@ -113,7 +114,7 @@ class SportsOverviewService
                         }
 
                         return $row;
-                    }, array_slice($rows, 0, 20));
+                    }, $hasGroups ? $rows : array_slice($rows, 0, 20));
 
                     return [
                         'league_id' => $s->sports_league_id,
