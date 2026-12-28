@@ -71,12 +71,25 @@ class SportsHubService
             ->orderByDesc('synced_at')
             ->first();
 
+        $standingRows = is_array($latestStanding?->rows) ? $latestStanding->rows : [];
+        $season = $latestStanding?->season;
+        if (count($standingRows) <= 5) {
+            $espnPath = $this->externalStats->espnPathForLeague($league);
+            if ($espnPath !== null) {
+                $espn = $this->externalStats->leagueStandings($espnPath);
+                if ($espn['rows'] !== []) {
+                    $standingRows = $this->externalStats->mergeStandings($espn['rows'], $standingRows);
+                    $season = $espn['season'] ?? $season;
+                }
+            }
+        }
+
         $liveMatches = SportsEvent::query()
             ->where('sports_league_id', $league->id)
             ->where('is_live', true)
             ->get();
 
-        $rows = $this->normalizeStandingRows($latestStanding?->rows ?? [], $liveMatches);
+        $rows = $this->normalizeStandingRows($standingRows, $liveMatches);
 
         $upcoming = SportsEvent::query()
             ->with('league')
@@ -114,7 +127,7 @@ class SportsHubService
                 'name' => $league->name,
                 'badge_url' => $league->badge_url,
                 'country' => $meta['country'] ?? null,
-                'season' => $latestStanding?->season ?? ($meta['current_season'] ?? null),
+                'season' => $season ?? ($meta['current_season'] ?? null),
                 'description' => $meta['description'] ?? null,
             ],
             'standings' => $rows,
@@ -181,9 +194,15 @@ class SportsHubService
         $standings = $this->teamStandings($canonicalName);
 
         $roster = [];
-        $teamDbId = $profile['sportsdb_team_id'] ?? null;
-        if (is_int($teamDbId) && $teamDbId > 0) {
-            $roster = $this->fetchCachedRoster($teamDbId);
+        if (($profile['kind'] ?? 'team') === 'team') {
+            $teamDbId = $profile['sportsdb_team_id'] ?? null;
+            $sportsDbRoster = is_int($teamDbId) && $teamDbId > 0
+                ? $this->fetchCachedRoster($teamDbId)
+                : [];
+            $espnPath = $this->resolveTeamEspnPath($profile, $localEvents);
+            $roster = $espnPath !== null && $canonicalName !== ''
+                ? $this->externalStats->augmentedRoster($espnPath, $canonicalName, $sportsDbRoster)
+                : $sportsDbRoster;
         }
 
         $playerStats = [];
@@ -379,11 +398,24 @@ class SportsHubService
             ->orderByDesc('synced_at')
             ->first();
 
-        if (! $standing || ! is_array($standing->rows) || $standing->rows === []) {
+        $standingRows = is_array($standing?->rows) ? $standing->rows : [];
+        $season = $standing?->season;
+        if (count($standingRows) <= 5) {
+            $espnPath = $this->externalStats->espnPathForLeague($event->league);
+            if ($espnPath !== null) {
+                $espn = $this->externalStats->leagueStandings($espnPath);
+                if ($espn['rows'] !== []) {
+                    $standingRows = $this->externalStats->mergeStandings($espn['rows'], $standingRows);
+                    $season = $espn['season'] ?? $season;
+                }
+            }
+        }
+
+        if ($standingRows === []) {
             return null;
         }
 
-        $rows = $this->normalizeStandingRows($standing->rows, collect());
+        $rows = $this->normalizeStandingRows($standingRows, collect());
         foreach ($rows as &$row) {
             $row['is_focused'] = in_array(mb_strtolower((string) $row['team']), [
                 mb_strtolower((string) $event->home_team),
@@ -392,7 +424,7 @@ class SportsHubService
         }
 
         return [
-            'season' => $standing->season,
+            'season' => $season,
             'league_name' => $event->league_name ?? $event->league?->name,
             'rows' => $rows,
         ];
@@ -543,6 +575,40 @@ class SportsHubService
             'description' => $data['strDescriptionEN'] ?? null,
             'website' => $data['strWebsite'] ?? null,
         ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $profile
+     * @param  Collection<int, SportsEvent>  $localEvents
+     */
+    private function resolveTeamEspnPath(array $profile, Collection $localEvents): ?string
+    {
+        $leagueId = $profile['league_id'] ?? null;
+        if (is_int($leagueId) && $leagueId > 0) {
+            $league = SportsLeague::query()->find($leagueId);
+            $path = $this->externalStats->espnPathForLeague($league);
+            if ($path !== null) {
+                return $path;
+            }
+        }
+
+        foreach ($localEvents as $ev) {
+            $path = $this->externalStats->espnPathForLeague($ev->league);
+            if ($path !== null) {
+                return $path;
+            }
+        }
+
+        $leagueName = is_string($profile['league_name'] ?? null) ? trim($profile['league_name']) : '';
+        if ($leagueName !== '') {
+            $league = SportsLeague::query()->where('name', $leagueName)->first();
+            $path = $this->externalStats->espnPathForLeague($league);
+            if ($path !== null) {
+                return $path;
+            }
+        }
+
+        return null;
     }
 
     /**
