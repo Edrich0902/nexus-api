@@ -108,6 +108,97 @@ class EspnIntegration
     }
 
     /**
+     * Keyless ESPN league team list for resolving ESPN team IDs.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function leagueTeams(string $path): array
+    {
+        $url = self::BASE_URL.'/'.ltrim($path, '/').'/teams';
+
+        try {
+            $response = Http::timeout(8)
+                ->withHeaders(['User-Agent' => 'Mozilla/5.0 (compatible; NexusHub/1.0)'])
+                ->get($url, ['limit' => 200]);
+
+            if (! $response->successful()) {
+                return [];
+            }
+
+            $teams = $response->json('sports.0.leagues.0.teams');
+            if (! is_array($teams)) {
+                return [];
+            }
+
+            $out = [];
+            foreach ($teams as $entry) {
+                $team = is_array($entry['team'] ?? null) ? $entry['team'] : $entry;
+                if (is_array($team) && isset($team['id'])) {
+                    $out[] = $team;
+                }
+            }
+
+            return $out;
+        } catch (\Throwable $e) {
+            Log::debug('ESPN league teams request failed', ['path' => $path, 'error' => $e->getMessage()]);
+
+            return [];
+        }
+    }
+
+    /**
+     * Keyless ESPN full team roster JSON.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function teamRoster(string $path, string $teamId): array
+    {
+        if (! ctype_digit($teamId)) {
+            return [];
+        }
+
+        $url = self::BASE_URL.'/'.ltrim($path, '/')."/teams/{$teamId}/roster";
+
+        try {
+            $response = Http::timeout(10)
+                ->withHeaders(['User-Agent' => 'Mozilla/5.0 (compatible; NexusHub/1.0)'])
+                ->get($url);
+
+            if (! $response->successful()) {
+                return [];
+            }
+
+            $athletes = $response->json('athletes');
+            if (! is_array($athletes)) {
+                return [];
+            }
+
+            $out = [];
+            foreach ($athletes as $item) {
+                if (! is_array($item)) {
+                    continue;
+                }
+                // Soccer returns flat athlete objects; rugby/others group by position with 'items'.
+                if (isset($item['items']) && is_array($item['items'])) {
+                    foreach ($item['items'] as $sub) {
+                        if (is_array($sub)) {
+                            $out[] = $sub;
+                        }
+                    }
+                } else {
+                    $out[] = $item;
+                }
+            }
+
+            return $out;
+        } catch (\Throwable $e) {
+            Log::debug('ESPN team roster request failed', ['path' => $path, 'team' => $teamId, 'error' => $e->getMessage()]);
+
+            return [];
+        }
+    }
+
+    /**
      * Keyless ESPN athlete career/season stats JSON.
      *
      * @return array<string, mixed>

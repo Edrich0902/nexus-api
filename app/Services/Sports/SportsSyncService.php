@@ -16,6 +16,7 @@ class SportsSyncService
     public function __construct(
         private readonly SportsDbIntegration $sportsDb,
         private readonly SportsHomeService $home,
+        private readonly SportsExternalStatsService $externalStats,
     ) {}
 
     /**
@@ -473,23 +474,34 @@ class SportsSyncService
                     ],
                 );
 
-                try {
-                    $rows = $this->sportsDb->lookupTable($entry['id']);
-                    $run->increment('calls_used');
-                } catch (IntegrationException $e) {
-                    if ($e->statusCode === 429) {
-                        throw $e;
-                    }
-                    continue;
-                } catch (\Throwable) {
-                    continue;
+                $espnRows = [];
+                $espnSeason = null;
+                $espnPath = $this->externalStats->espnPathForLeague($league);
+                if ($espnPath !== null) {
+                    $espn = $this->externalStats->leagueStandings($espnPath);
+                    $espnRows = $espn['rows'];
+                    $espnSeason = $espn['season'];
                 }
 
+                $sportsDbRows = [];
+                try {
+                    $sportsDbRows = $this->sportsDb->lookupTable($entry['id']);
+                    $run->increment('calls_used');
+                } catch (IntegrationException $e) {
+                    if ($e->statusCode === 429 && $espnRows === []) {
+                        throw $e;
+                    }
+                } catch (\Throwable) {
+                    // Fail soft; ESPN standings may still populate the table.
+                }
+
+                $rows = $this->externalStats->mergeStandings($espnRows, $sportsDbRows);
                 if ($rows === []) {
                     continue;
                 }
 
-                $season = isset($rows[0]['strSeason']) ? (string) $rows[0]['strSeason'] : null;
+                $season = $espnSeason
+                    ?? (isset($sportsDbRows[0]['strSeason']) ? (string) $sportsDbRows[0]['strSeason'] : null);
 
                 SportsStanding::query()->updateOrCreate(
                     [
