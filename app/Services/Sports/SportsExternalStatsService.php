@@ -42,6 +42,7 @@ class SportsExternalStatsService
                 }
             }
 
+            $rawForm = isset($stats['overall']) ? (string) $stats['overall'] : '';
             $rows[] = [
                 'intRank' => (int) ($stats['rank'] ?? ($idx + 1)),
                 'strTeam' => (string) ($team['displayName'] ?? $team['name'] ?? 'Unknown'),
@@ -52,7 +53,8 @@ class SportsExternalStatsService
                 'intLoss' => (string) ($stats['losses'] ?? '0'),
                 'intGoalDifference' => (string) ($stats['pointDifferential'] ?? $stats['pointsDifference'] ?? '0'),
                 'intPoints' => (string) ($stats['points'] ?? '0'),
-                'strForm' => isset($stats['overall']) ? (string) $stats['overall'] : null,
+                // ESPN 'overall' is a W-D-L record string (e.g. "9-2-1"), not W/D/L form chars.
+                'strForm' => preg_match('/^[WDL]+$/i', $rawForm) === 1 ? strtoupper($rawForm) : null,
             ];
         }
 

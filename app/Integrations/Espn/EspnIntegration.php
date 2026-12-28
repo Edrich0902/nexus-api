@@ -346,11 +346,12 @@ class EspnIntegration
      */
     public function teamSchedule(string $path, string $teamId): array
     {
-        if (! ctype_digit($teamId)) {
+        $cleanPath = ltrim($path, '/');
+        if (! ctype_digit($teamId) || str_starts_with($cleanPath, 'rugby/')) {
             return [];
         }
 
-        $url = self::BASE_URL.'/'.ltrim($path, '/')."/teams/{$teamId}/schedule";
+        $url = self::BASE_URL.'/'.$cleanPath."/teams/{$teamId}/schedule";
         $headers = ['User-Agent' => 'Mozilla/5.0 (compatible; NexusHub/1.0)'];
 
         // ESPN returns completed results by default and upcoming fixtures under ?fixture=true.

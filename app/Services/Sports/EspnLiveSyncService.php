@@ -307,6 +307,7 @@ class EspnLiveSyncService
                         $stats[$s['name']] = $s['displayValue'] ?? $s['value'] ?? null;
                     }
                 }
+                $rawForm = isset($stats['overall']) ? (string) $stats['overall'] : '';
                 $rows[] = [
                     'intRank' => (int) ($stats['rank'] ?? $idx + 1),
                     'strTeam' => (string) ($team['displayName'] ?? $team['name'] ?? 'Unknown'),
@@ -314,7 +315,7 @@ class EspnLiveSyncService
                     'intPlayed' => (string) ($stats['gamesPlayed'] ?? '0'),
                     'intGoalDifference' => (string) ($stats['pointsDifference'] ?? '0'),
                     'intPoints' => (string) ($stats['points'] ?? '0'),
-                    'strForm' => isset($stats['overall']) ? (string) $stats['overall'] : null,
+                    'strForm' => preg_match('/^[WDL]+$/i', $rawForm) === 1 ? strtoupper($rawForm) : null,
                 ];
             }
 
