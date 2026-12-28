@@ -17,6 +17,7 @@ class SportsEventResource extends JsonResource
         return [
             'id' => $this->id,
             'sportsdb_id' => $this->sportsdb_id,
+            'sports_league_id' => $this->sports_league_id,
             'sport_slug' => $this->sport_slug,
             'name' => $this->name,
             'league_name' => $this->league_name,

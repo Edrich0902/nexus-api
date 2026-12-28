@@ -93,6 +93,58 @@ class SportsDbIntegration
     }
 
     /**
+     * @return list<array<string, mixed>>
+     */
+    public function searchTeams(string $name): array
+    {
+        $payload = $this->get('searchteams.php', ['t' => $name])->json();
+
+        return $this->asList($payload['teams'] ?? null);
+    }
+
+    /**
+     * @return array<string, mixed>|null
+     */
+    public function lookupTeam(int $teamId): ?array
+    {
+        $payload = $this->get('lookupteam.php', ['id' => $teamId])->json();
+        $teams = $this->asList($payload['teams'] ?? null);
+
+        return $teams[0] ?? null;
+    }
+
+    /**
+     * @return list<array<string, mixed>>
+     */
+    public function listTeamPlayers(int $teamId): array
+    {
+        $payload = $this->get('lookup_all_players.php', ['id' => $teamId])->json();
+
+        return $this->asList($payload['player'] ?? null);
+    }
+
+    /**
+     * @return list<array<string, mixed>>
+     */
+    public function searchPlayers(string $name): array
+    {
+        $payload = $this->get('searchplayers.php', ['p' => $name])->json();
+
+        return $this->asList($payload['player'] ?? null);
+    }
+
+    /**
+     * @return array<string, mixed>|null
+     */
+    public function lookupPlayer(int $playerId): ?array
+    {
+        $payload = $this->get('lookupplayer.php', ['id' => $playerId])->json();
+        $players = $this->asList($payload['players'] ?? null);
+
+        return $players[0] ?? null;
+    }
+
+    /**
      * @param  array<string, scalar|null>  $query
      */
     private function get(string $endpoint, array $query = []): Response
