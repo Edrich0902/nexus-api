@@ -209,7 +209,7 @@ class SportsExternalStatsService
      */
     public function teamSchedule(string $espnPath, string $teamName, string $sportSlug, ?string $leagueName = null): array
     {
-        $cacheKey = 'sports:espn:schedule:'.md5($espnPath.'|'.mb_strtolower($teamName));
+        $cacheKey = 'sports:espn:schedule:v2:'.md5($espnPath.'|'.mb_strtolower($teamName));
         $cached = Cache::get($cacheKey);
         if (is_array($cached) && (($cached['upcoming'] ?? []) !== [] || ($cached['results'] ?? []) !== [])) {
             return $cached;

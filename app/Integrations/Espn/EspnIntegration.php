@@ -294,24 +294,38 @@ class EspnIntegration
         }
 
         $url = self::BASE_URL.'/'.ltrim($path, '/')."/teams/{$teamId}/schedule";
+        $headers = ['User-Agent' => 'Mozilla/5.0 (compatible; NexusHub/1.0)'];
 
-        try {
-            $response = Http::timeout(8)
-                ->withHeaders(['User-Agent' => 'Mozilla/5.0 (compatible; NexusHub/1.0)'])
-                ->get($url);
+        // ESPN returns completed results by default and upcoming fixtures under ?fixture=true.
+        $byId = [];
+        foreach ([[], ['fixture' => 'true']] as $query) {
+            try {
+                $response = Http::timeout(8)
+                    ->withHeaders($headers)
+                    ->get($url, $query);
 
-            if (! $response->successful()) {
-                return [];
+                if (! $response->successful()) {
+                    continue;
+                }
+
+                $events = $response->json('events');
+                if (! is_array($events)) {
+                    continue;
+                }
+
+                foreach ($events as $ev) {
+                    if (! is_array($ev)) {
+                        continue;
+                    }
+                    $key = isset($ev['id']) ? (string) $ev['id'] : md5((string) json_encode($ev));
+                    $byId[$key] = $ev;
+                }
+            } catch (\Throwable $e) {
+                Log::debug('ESPN team schedule request failed', ['path' => $path, 'team' => $teamId, 'query' => $query, 'error' => $e->getMessage()]);
             }
-
-            $events = $response->json('events');
-
-            return is_array($events) ? array_values(array_filter($events, 'is_array')) : [];
-        } catch (\Throwable $e) {
-            Log::debug('ESPN team schedule request failed', ['path' => $path, 'team' => $teamId, 'error' => $e->getMessage()]);
-
-            return [];
         }
+
+        return array_values($byId);
     }
 
     /**
