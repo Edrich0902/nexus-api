@@ -516,7 +516,7 @@ class SportsHubService
             'sportsdb_team_id' => isset($data['idTeam']) ? (int) $data['idTeam'] : null,
             'name' => $data['strTeam'] ?? $query,
             'badge_url' => $data['strBadge'] ?? $data['strTeamBadge'] ?? $fallbackBadge,
-            'banner_url' => $data['strBanner'] ?? $data['strFanart1'] ?? null,
+            'banner_url' => $data['strFanart1'] ?? $data['strFanart2'] ?? $data['strBanner'] ?? null,
             'jersey_url' => $data['strEquipment'] ?? $data['strJersey'] ?? null,
             'sport_slug' => $fallbackSport ?? strtolower((string) ($data['strSport'] ?? '')),
             'league_name' => $fallbackLeague ?? ($data['strLeague'] ?? null),
