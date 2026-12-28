@@ -14,6 +14,7 @@ class SportsOverviewService
 {
     public function __construct(
         private readonly SportsSyncService $sync,
+        private readonly SportsExternalStatsService $externalStats,
     ) {}
 
     /**
@@ -88,13 +89,40 @@ class SportsOverviewService
                 ->whereIn('sports_league_id', $leagues->pluck('id'))
                 ->with('league')
                 ->get()
-                ->map(fn (SportsStanding $s) => [
-                    'league_id' => $s->sports_league_id,
-                    'league' => $s->league?->name,
-                    'season' => $s->season,
-                    'synced_at' => $s->synced_at?->toIso8601String(),
-                    'rows' => array_slice($s->rows ?? [], 0, 20),
-                ])
+                ->map(function (SportsStanding $s): array {
+                    $rows = is_array($s->rows) ? $s->rows : [];
+                    $season = $s->season;
+                    $missingBadges = $rows !== [] && empty($rows[0]['strBadge'] ?? $rows[0]['strTeamBadge'] ?? $rows[0]['badge_url'] ?? null);
+                    if (count($rows) <= 5 || $missingBadges) {
+                        $espnPath = $this->externalStats->espnPathForLeague($s->league);
+                        if ($espnPath !== null) {
+                            $espn = $this->externalStats->leagueStandings($espnPath);
+                            if ($espn['rows'] !== []) {
+                                $rows = $this->externalStats->mergeStandings($espn['rows'], $rows);
+                                $season = $espn['season'] ?? $season;
+                            }
+                        }
+                    }
+
+                    $rows = array_map(function ($row) {
+                        if (is_array($row) && empty($row['strBadge'])) {
+                            $badge = $row['strTeamBadge'] ?? $row['badge_url'] ?? null;
+                            if (is_string($badge) && $badge !== '') {
+                                $row['strBadge'] = $badge;
+                            }
+                        }
+
+                        return $row;
+                    }, array_slice($rows, 0, 20));
+
+                    return [
+                        'league_id' => $s->sports_league_id,
+                        'league' => $s->league?->name,
+                        'season' => $season,
+                        'synced_at' => $s->synced_at?->toIso8601String(),
+                        'rows' => $rows,
+                    ];
+                })
                 ->values()
                 ->all();
         }
