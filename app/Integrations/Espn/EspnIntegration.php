@@ -16,14 +16,15 @@ class EspnIntegration
     /**
      * @return list<array<string, mixed>>
      */
-    public function scoreboard(string $path): array
+    public function scoreboard(string $path, ?string $dates = null): array
     {
         $url = self::BASE_URL.'/'.ltrim($path, '/').'/scoreboard';
 
         try {
-            $response = Http::timeout(8)
+            $query = $dates !== null && $dates !== '' ? ['dates' => $dates] : [];
+            $response = Http::timeout(10)
                 ->withHeaders(['User-Agent' => 'Mozilla/5.0 (compatible; NexusHub/1.0)'])
-                ->get($url);
+                ->get($url, $query);
 
             if (! $response->successful()) {
                 return [];

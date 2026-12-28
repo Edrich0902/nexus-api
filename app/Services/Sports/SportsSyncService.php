@@ -17,6 +17,7 @@ class SportsSyncService
         private readonly SportsDbIntegration $sportsDb,
         private readonly SportsHomeService $home,
         private readonly SportsExternalStatsService $externalStats,
+        private readonly EspnFixtureSyncService $espnFixtures,
     ) {}
 
     /**
@@ -144,6 +145,13 @@ class SportsSyncService
                     'name' => $entry['name'],
                 ],
             );
+
+            // ESPN first: seed/update full rolling 35-day slate for mapped leagues.
+            try {
+                $this->espnFixtures->syncLeague($league);
+            } catch (\Throwable) {
+                // Fail soft; TheSportsDB still enriches/backfills below.
+            }
 
             $rows = [];
 

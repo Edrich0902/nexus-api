@@ -232,4 +232,77 @@ class SportsHubApiTest extends TestCase
             ->assertJsonPath('data.roster.1.name', 'Declan Rice')
             ->assertJsonPath('data.roster.2.name', 'Legacy Squadman');
     }
+
+    public function test_espn_fixture_sync_deduplicates_and_enriches_existing_sportsdb_events(): void
+    {
+        Http::swap(new \Illuminate\Http\Client\Factory);
+        Http::fake([
+            'site.api.espn.com/apis/site/v2/sports/soccer/eng.1/scoreboard*' => Http::response([
+                'events' => [
+                    [
+                        'id' => '700001',
+                        'date' => '2026-12-28T15:00Z',
+                        'name' => 'Liverpool at Arsenal',
+                        'competitions' => [[
+                            'competitors' => [
+                                ['homeAway' => 'home', 'score' => '2', 'team' => ['displayName' => 'Arsenal', 'logos' => [['href' => 'https://espn/ars.png']]]],
+                                ['homeAway' => 'away', 'score' => '1', 'team' => ['displayName' => 'Liverpool', 'logos' => [['href' => 'https://espn/liv.png']]]],
+                            ],
+                            'status' => ['type' => ['state' => 'post', 'completed' => true, 'shortDetail' => 'FT']],
+                            'venue' => ['fullName' => 'Emirates Stadium'],
+                        ]],
+                    ],
+                    [
+                        'id' => '700002',
+                        'date' => '2027-01-03T16:30Z',
+                        'name' => 'Chelsea at Tottenham Hotspur',
+                        'competitions' => [[
+                            'competitors' => [
+                                ['homeAway' => 'home', 'team' => ['displayName' => 'Tottenham Hotspur']],
+                                ['homeAway' => 'away', 'team' => ['displayName' => 'Chelsea']],
+                            ],
+                            'status' => ['type' => ['state' => 'pre', 'completed' => false, 'shortDetail' => 'Scheduled']],
+                        ]],
+                    ],
+                ],
+            ], 200),
+        ]);
+
+        $league = SportsLeague::query()->create([
+            'sportsdb_id' => 4328,
+            'sport_slug' => 'football',
+            'name' => 'English Premier League',
+        ]);
+
+        $existing = SportsEvent::query()->create([
+            'sportsdb_id' => 555001,
+            'sports_league_id' => $league->id,
+            'sport_slug' => 'football',
+            'name' => 'Arsenal vs Liverpool',
+            'league_name' => $league->name,
+            'event_date' => '2026-12-28',
+            'starts_at' => '2026-12-28 15:00:00',
+            'home_team' => 'Arsenal FC',
+            'away_team' => 'Liverpool FC',
+            'is_live' => false,
+        ]);
+
+        $svc = app(\App\Services\Sports\EspnFixtureSyncService::class);
+        $this->assertSame(2, $svc->syncLeague($league));
+        // Second run must be idempotent (still 2 rows total, no duplicate).
+        $this->assertSame(2, $svc->syncLeague($league));
+        $this->assertSame(2, SportsEvent::query()->where('sports_league_id', $league->id)->count());
+
+        $existing->refresh();
+        $this->assertSame(555001, $existing->sportsdb_id);
+        $this->assertSame(2, $existing->home_score);
+        $this->assertSame(1, $existing->away_score);
+        $this->assertSame('https://espn/ars.png', $existing->home_badge_url);
+        $this->assertSame('700001', $existing->raw['espn_event_id'] ?? null);
+
+        $espnOnly = SportsEvent::query()->where('sportsdb_id', 9_000_000_700_002)->first();
+        $this->assertNotNull($espnOnly);
+        $this->assertSame('Tottenham Hotspur', $espnOnly->home_team);
+        $this->assertSame('Chelsea', $espnOnly->away_team);
+    }
 }
