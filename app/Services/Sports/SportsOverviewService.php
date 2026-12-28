@@ -62,18 +62,20 @@ class SportsOverviewService
             ->orderBy('name')
             ->get();
 
+        $eventLimit = $sportSlug === 'rugby' ? 50 : 30;
+
         $upcoming = SportsEvent::query()
             ->where('sport_slug', $sportSlug)
             ->where('starts_at', '>=', $now)
             ->orderBy('starts_at')
-            ->limit(30)
+            ->limit($eventLimit)
             ->get();
 
         $recent = SportsEvent::query()
             ->where('sport_slug', $sportSlug)
             ->where('starts_at', '<=', $now)
             ->orderByDesc('starts_at')
-            ->limit(30)
+            ->limit($eventLimit)
             ->get();
 
         $majors = SportsEvent::query()
