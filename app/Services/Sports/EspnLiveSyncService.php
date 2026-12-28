@@ -171,6 +171,7 @@ class EspnLiveSyncService
 
             if ($this->teamsMatch($homeNorm, $espnHome) && $this->teamsMatch($awayNorm, $espnAway)) {
                 return [
+                    'espn_event_id' => isset($raw['id']) ? (string) $raw['id'] : null,
                     'home_score' => $this->toInt($home['score'] ?? null),
                     'away_score' => $this->toInt($away['score'] ?? null),
                     'state' => (string) ($raw['status']['type']['state'] ?? ''),
@@ -185,7 +186,7 @@ class EspnLiveSyncService
     }
 
     /**
-     * @param  array{home_score: ?int, away_score: ?int, state: string, short_detail: ?string}  $match
+     * @param  array{espn_event_id?: ?string, home_score: ?int, away_score: ?int, state: string, short_detail: ?string}  $match
      */
     private function applyMatch(SportsEvent $event, array $match): bool
     {
@@ -196,6 +197,14 @@ class EspnLiveSyncService
             'is_live' => $isLive,
             'live_clock' => $isLive ? $match['short_detail'] : ($isPost ? $match['short_detail'] : null),
         ];
+
+        if (! empty($match['espn_event_id'])) {
+            $raw = is_array($event->raw) ? $event->raw : [];
+            if (($raw['espn_event_id'] ?? null) !== $match['espn_event_id']) {
+                $raw['espn_event_id'] = $match['espn_event_id'];
+                $updates['raw'] = $raw;
+            }
+        }
 
         if ($match['home_score'] !== null) {
             $updates['home_score'] = $match['home_score'];
