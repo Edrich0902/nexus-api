@@ -66,14 +66,14 @@ class SportsOverviewService
             ->where('sport_slug', $sportSlug)
             ->where('starts_at', '>=', $now)
             ->orderBy('starts_at')
-            ->limit(12)
+            ->limit(30)
             ->get();
 
         $recent = SportsEvent::query()
             ->where('sport_slug', $sportSlug)
             ->where('starts_at', '<=', $now)
             ->orderByDesc('starts_at')
-            ->limit(12)
+            ->limit(30)
             ->get();
 
         $majors = SportsEvent::query()

@@ -374,7 +374,9 @@ class EspnIntegration
             return [];
         }
 
-        $url = self::BASE_URL.'/'.$cleanPath."/teams/{$teamId}/schedule";
+        // ESPN soccer/all returns fixtures & results across every competition (CL, cups, league).
+        $effectivePath = str_starts_with($cleanPath, 'soccer/') ? 'soccer/all' : $cleanPath;
+        $url = self::BASE_URL.'/'.$effectivePath."/teams/{$teamId}/schedule";
         $headers = ['User-Agent' => 'Mozilla/5.0 (compatible; NexusHub/1.0)'];
 
         // ESPN returns completed results by default and upcoming fixtures under ?fixture=true.

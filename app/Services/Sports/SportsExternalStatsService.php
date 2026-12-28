@@ -216,7 +216,7 @@ class SportsExternalStatsService
      */
     public function teamSchedule(string $espnPath, string $teamName, string $sportSlug, ?string $leagueName = null): array
     {
-        $cacheKey = 'sports:espn:schedule:v2:'.md5($espnPath.'|'.mb_strtolower($teamName));
+        $cacheKey = 'sports:espn:schedule:v3:'.md5($espnPath.'|'.mb_strtolower($teamName));
         $cached = Cache::get($cacheKey);
         if (is_array($cached) && (($cached['upcoming'] ?? []) !== [] || ($cached['results'] ?? []) !== [])) {
             return $cached;
@@ -272,7 +272,9 @@ class SportsExternalStatsService
                 'sports_league_id' => null,
                 'sport_slug' => $sportSlug,
                 'name' => (string) ($ev['name'] ?? "{$homeName} vs {$awayName}"),
-                'league_name' => $leagueName ?? ($ev['season']['displayName'] ?? null),
+                'league_name' => (is_array($ev['league'] ?? null) ? ($ev['league']['name'] ?? $ev['league']['shortName'] ?? null) : null)
+                    ?? $leagueName
+                    ?? ($ev['season']['displayName'] ?? null),
                 'league_badge_url' => null,
                 'starts_at' => $startsAt,
                 'event_date' => $startsAt !== null ? substr($startsAt, 0, 10) : null,
@@ -300,8 +302,8 @@ class SportsExternalStatsService
         usort($results, fn (array $a, array $b): int => strcmp((string) ($b['starts_at'] ?? ''), (string) ($a['starts_at'] ?? '')));
 
         $result = [
-            'upcoming' => array_slice($upcoming, 0, 12),
-            'results' => array_slice($results, 0, 12),
+            'upcoming' => array_slice($upcoming, 0, 20),
+            'results' => array_slice($results, 0, 20),
         ];
         if ($result['upcoming'] !== [] || $result['results'] !== []) {
             Cache::put($cacheKey, $result, 900);
