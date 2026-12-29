@@ -337,14 +337,14 @@ class SportsHubService
         $paths = [];
         foreach ($favorites as $fav) {
             $slug = strtolower((string) $fav->sport_slug);
-            $path = match ($slug) {
-                'football', 'soccer' => 'soccer/eng.1',
-                'rugby' => 'rugby/267979',
-                'golf' => 'golf/pga',
-                'tennis' => 'tennis/atp',
-                default => null,
+            $mapped = match ($slug) {
+                'football', 'soccer' => ['soccer/eng.1'],
+                'rugby' => ['rugby/164205', 'rugby/244293', 'rugby/180659'],
+                'golf' => ['golf/pga'],
+                'tennis' => ['tennis/atp'],
+                default => [],
             };
-            if ($path !== null) {
+            foreach ($mapped as $path) {
                 $paths[$path] = true;
             }
         }
