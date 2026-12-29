@@ -23,6 +23,8 @@ Route::prefix('sports')->middleware('auth:sanctum')->group(function (): void {
 
     Route::get('/favorites', [SportsFavoriteController::class, 'index'])
         ->middleware('throttle:sports-read');
+    Route::get('/following/feed', [SportsHubController::class, 'followingFeed'])
+        ->middleware('throttle:sports-read');
     Route::post('/favorites', [SportsFavoriteController::class, 'store'])
         ->middleware('throttle:sports-read');
     Route::delete('/favorites/{favorite}', [SportsFavoriteController::class, 'destroy'])
@@ -43,10 +45,10 @@ Route::prefix('sports')->middleware('auth:sanctum')->group(function (): void {
         ->middleware('throttle:sports-read');
 
     Route::get('/{sport}', [SportsController::class, 'sport'])
-        ->where('sport', 'football|tennis|rugby|golf|darts|field-hockey')
+        ->where('sport', 'football|tennis|rugby|golf|darts|field-hockey|cricket')
         ->middleware('throttle:sports-read');
 
     Route::get('/{sport}/events', [SportsController::class, 'events'])
-        ->where('sport', 'football|tennis|rugby|golf|darts|field-hockey')
+        ->where('sport', 'football|tennis|rugby|golf|darts|field-hockey|cricket')
         ->middleware('throttle:sports-read');
 });

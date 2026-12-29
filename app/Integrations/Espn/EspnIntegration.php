@@ -450,4 +450,35 @@ class EspnIntegration
             return [];
         }
     }
+
+    /**
+     * Keyless ESPN league/sport news feed JSON.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function news(string $path, int $limit = 8): array
+    {
+        $url = self::BASE_URL.'/'.ltrim($path, '/').'/news';
+
+        try {
+            $response = Http::timeout(8)
+                ->withHeaders(['User-Agent' => 'Mozilla/5.0 (compatible; NexusHub/1.0)'])
+                ->get($url, ['limit' => max(1, min(20, $limit))]);
+
+            if (! $response->successful()) {
+                return [];
+            }
+
+            $articles = $response->json('articles');
+            if (! is_array($articles)) {
+                return [];
+            }
+
+            return array_values(array_filter($articles, 'is_array'));
+        } catch (\Throwable $e) {
+            Log::debug('ESPN news request failed', ['path' => $path, 'error' => $e->getMessage()]);
+
+            return [];
+        }
+    }
 }

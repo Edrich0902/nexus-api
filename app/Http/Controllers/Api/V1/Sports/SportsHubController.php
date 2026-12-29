@@ -37,4 +37,9 @@ class SportsHubController extends Controller
 
         return response()->json(['data' => $this->hub->search($q)]);
     }
+
+    public function followingFeed(Request $request): JsonResponse
+    {
+        return response()->json(['data' => $this->hub->followingFeed((int) $request->user()->id)]);
+    }
 }

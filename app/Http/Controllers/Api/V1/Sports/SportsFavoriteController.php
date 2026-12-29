@@ -27,7 +27,7 @@ class SportsFavoriteController extends Controller
     {
         $validated = $request->validate([
             'kind' => ['required', 'string', 'in:team,league'],
-            'sport_slug' => ['required', 'string', 'in:football,tennis,rugby,golf,darts,field-hockey'],
+            'sport_slug' => ['required', 'string', 'in:football,tennis,rugby,golf,darts,field-hockey,cricket'],
             'name' => ['required', 'string', 'max:120'],
             'badge_url' => ['nullable', 'string', 'max:500'],
         ]);

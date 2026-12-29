@@ -554,6 +554,43 @@ class SportsExternalStatsService
         return trim((string) preg_replace('/\s+/', ' ', $s));
     }
 
+    /**
+     * Fetch normalized ESPN news articles (cached 30 min, fail-soft).
+     *
+     * @return list<array{headline: string, description: ?string, url: ?string, image_url: ?string, published_at: ?string, source: string}>
+     */
+    public function news(string $espnPath, int $limit = 8): array
+    {
+        $cacheKey = 'sports:espn:news:'.md5($espnPath).':'.$limit;
+
+        return Cache::remember($cacheKey, 1800, function () use ($espnPath, $limit): array {
+            $articles = $this->espn->news($espnPath, $limit);
+            $out = [];
+            foreach ($articles as $a) {
+                $headline = trim((string) ($a['headline'] ?? ''));
+                if ($headline === '') {
+                    continue;
+                }
+                $images = is_array($a['images'] ?? null) ? $a['images'] : [];
+                $img = isset($images[0]['url']) && is_string($images[0]['url']) ? $images[0]['url'] : null;
+                $link = is_string($a['links']['web']['href'] ?? null) ? $a['links']['web']['href'] : null;
+                $desc = is_string($a['description'] ?? null) && trim($a['description']) !== '' ? trim($a['description']) : null;
+                $published = is_string($a['published'] ?? null) ? $a['published'] : null;
+
+                $out[] = [
+                    'headline' => $headline,
+                    'description' => $desc,
+                    'url' => $link,
+                    'image_url' => $img,
+                    'published_at' => $published,
+                    'source' => 'ESPN',
+                ];
+            }
+
+            return $out;
+        });
+    }
+
     private function normalizePersonName(string $name): string
     {
         $ascii = iconv('UTF-8', 'ASCII//TRANSLIT//IGNORE', trim($name));
