@@ -5,6 +5,7 @@ use App\Models\Cellar\CellarWine;
 use App\Models\Kitchen\KitchenRecipe;
 use App\Models\Library\LibraryBook;
 use App\Models\LibraryCatalog\LibraryCatalogBook;
+use App\Models\Photography\Photo;
 use App\Models\Spirit\SpiritSpirit;
 use App\Models\User;
 use App\Models\WineCatalog\WineCatalogWine;
@@ -81,6 +82,11 @@ return [
             'max_bytes' => 10 * 1024 * 1024,
             'incoming_transformation' => 'nexus_master',
         ],
+        'photography' => [
+            'max_bytes' => 20 * 1024 * 1024,
+            // No incoming transform: preserve full-resolution original and EXIF metadata.
+            'incoming_transformation' => null,
+        ],
     ],
 
     'default_max_bytes' => 10 * 1024 * 1024,
@@ -132,6 +138,7 @@ return [
         'library_book' => LibraryBook::class,
         'library_catalog_book' => LibraryCatalogBook::class,
         'wine_catalog_wine' => WineCatalogWine::class,
+        'photo' => Photo::class,
     ],
 
     /*

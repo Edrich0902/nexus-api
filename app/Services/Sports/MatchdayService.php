@@ -33,30 +33,75 @@ class MatchdayService
      */
     public function overview(): array
     {
-        $live = SportsEvent::query()
-            ->with('league')
-            ->where('is_live', true)
-            ->orderByDesc('is_major')
-            ->orderBy('starts_at')
-            ->limit(24)
-            ->get();
+        $live = $this->dedupeEvents(
+            SportsEvent::query()
+                ->with('league')
+                ->where('is_live', true)
+                ->orderByDesc('is_major')
+                ->orderBy('starts_at')
+                ->limit(60)
+                ->get()
+        )->take(24)->values();
 
-        $upcoming = SportsEvent::query()
-            ->with('league')
-            ->where('is_live', false)
-            ->where('starts_at', '>=', now()->subMinutes(10))
-            ->where(function ($q): void {
-                $q->whereNull('status')
-                    ->orWhereNotIn(\Illuminate\Support\Facades\DB::raw('LOWER(status)'), self::EXCLUDED_UPCOMING_STATUSES);
-            })
-            ->orderBy('starts_at')
-            ->limit(12)
-            ->get();
+        $upcoming = $this->dedupeEvents(
+            SportsEvent::query()
+                ->with('league')
+                ->where('is_live', false)
+                ->where('starts_at', '>=', now()->subMinutes(10))
+                ->where(function ($q): void {
+                    $q->whereNull('status')
+                        ->orWhereNotIn(\Illuminate\Support\Facades\DB::raw('LOWER(status)'), self::EXCLUDED_UPCOMING_STATUSES);
+                })
+                ->orderBy('starts_at')
+                ->limit(40)
+                ->get()
+        )->take(12)->values();
 
         return [
             'live' => $live,
             'upcoming' => $upcoming,
         ];
+    }
+
+    /**
+     * Collapse duplicate fixture rows (e.g. synced from multiple feeds or date-shifted).
+     *
+     * @param  Collection<int, SportsEvent>  $events
+     * @return Collection<int, SportsEvent>
+     */
+    private function dedupeEvents(Collection $events): Collection
+    {
+        $seen = [];
+        $out = collect();
+
+        foreach ($events as $event) {
+            $sport = strtolower(trim((string) $event->sport_slug));
+            if ($sport === 'soccer') {
+                $sport = 'football';
+            }
+            $home = $this->norm($event->home_team);
+            $away = $this->norm($event->away_team);
+            $date = $event->event_date?->toDateString()
+                ?? $event->starts_at?->toDateString()
+                ?? '';
+
+            if ($home !== '' && $away !== '') {
+                $pair = [$home, $away];
+                sort($pair);
+                $key = "{$sport}:{$pair[0]}:{$pair[1]}:{$date}";
+            } else {
+                $name = $this->norm($event->name);
+                $key = "{$sport}:solo:{$name}:{$date}";
+            }
+
+            if (isset($seen[$key])) {
+                continue;
+            }
+            $seen[$key] = true;
+            $out->push($event);
+        }
+
+        return $out;
     }
 
     /**

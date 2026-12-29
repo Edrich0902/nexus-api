@@ -37,14 +37,23 @@ class MediaService
         $folder = $this->userFolder($user, $collection);
         $publicId = $folder.'/'.$ulid;
 
-        $response = $this->cloudinary->upload($file, [
+        $wantsMeta = ! empty($options['image_metadata']);
+        $uploadOpts = [
             'public_id' => $publicId,
             'folder' => $folder,
             'asset_folder' => $folder,
             'overwrite' => false,
             'resource_type' => 'image',
-            'transformation' => $this->incomingTransformation($collection),
-        ]);
+        ];
+        $transform = $this->incomingTransformation($collection);
+        if ($transform !== null && $transform !== '') {
+            $uploadOpts['transformation'] = $transform;
+        }
+        if ($wantsMeta) {
+            $uploadOpts['image_metadata'] = true;
+        }
+
+        $response = $this->cloudinary->upload($file, $uploadOpts);
 
         $asset = $this->persistFromCloudinaryResponse(
             user: $user,
@@ -54,6 +63,9 @@ class MediaService
             folder: $folder,
             altText: $options['alt_text'] ?? null,
             tags: $options['tags'] ?? null,
+            sourceMeta: $wantsMeta && is_array($response['image_metadata'] ?? null)
+                ? $response['image_metadata']
+                : null,
         );
 
         if (! empty($options['attach_to'])) {
@@ -381,10 +393,18 @@ class MediaService
         }
     }
 
-    private function incomingTransformation(string $collection): string
+    private function incomingTransformation(string $collection): ?string
     {
-        $name = (string) (config("media.collections.{$collection}.incoming_transformation")
-            ?? 'nexus_master');
+        $cfg = config("media.collections.{$collection}", []);
+        if (is_array($cfg) && array_key_exists('incoming_transformation', $cfg)) {
+            $raw = $cfg['incoming_transformation'];
+            if ($raw === null || $raw === '') {
+                return null;
+            }
+            $name = (string) $raw;
+        } else {
+            $name = 'nexus_master';
+        }
 
         // Upload API wants the bare named-transform name (no t_ prefix).
         // Delivery URLs use t_<name>; Admin API also displays names with t_.
