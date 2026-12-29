@@ -305,4 +305,62 @@ class SportsHubApiTest extends TestCase
         $this->assertSame('Tottenham Hotspur', $espnOnly->home_team);
         $this->assertSame('Chelsea', $espnOnly->away_team);
     }
+
+    public function test_following_feed_and_h2h_summary_and_splits(): void
+    {
+        $user = auth()->user();
+        \App\Models\Sports\SportsFavorite::query()->create([
+            'user_id' => $user->id,
+            'kind' => 'team',
+            'sport_slug' => 'football',
+            'name' => 'Arsenal',
+        ]);
+
+        $league = SportsLeague::query()->create([
+            'sportsdb_id' => 4328,
+            'sport_slug' => 'football',
+            'name' => 'English Premier League',
+        ]);
+
+        SportsEvent::query()->create([
+            'sportsdb_id' => 8101,
+            'sports_league_id' => $league->id,
+            'sport_slug' => 'football',
+            'name' => 'Arsenal vs Chelsea',
+            'league_name' => $league->name,
+            'starts_at' => now()->subDays(5),
+            'home_team' => 'Arsenal',
+            'away_team' => 'Chelsea',
+            'home_score' => 2,
+            'away_score' => 0,
+            'is_live' => false,
+        ]);
+
+        $next = SportsEvent::query()->create([
+            'sportsdb_id' => 8102,
+            'sports_league_id' => $league->id,
+            'sport_slug' => 'football',
+            'name' => 'Chelsea vs Arsenal',
+            'league_name' => $league->name,
+            'starts_at' => now()->addDays(2),
+            'home_team' => 'Chelsea',
+            'away_team' => 'Arsenal',
+            'is_live' => false,
+        ]);
+
+        $this->getJson('/api/v1/sports/following/feed')
+            ->assertOk()
+            ->assertJsonCount(1, 'data.upcoming')
+            ->assertJsonCount(1, 'data.recent')
+            ->assertJsonPath('data.upcoming.0.id', $next->id);
+
+        $this->getJson("/api/v1/sports/events/{$next->id}/detail")
+            ->assertOk()
+            ->assertJsonPath('data.h2h_summary.played', 1)
+            ->assertJsonPath('data.h2h_summary.away_wins', 1)
+            ->assertJsonPath('data.h2h_summary.avg_goals', 2)
+            ->assertJsonPath('data.splits.away.wins', 1)
+            ->assertJsonPath('data.splits.away.clean_sheets', 1)
+            ->assertJsonPath('data.splits.away.streak', 'W1');
+    }
 }

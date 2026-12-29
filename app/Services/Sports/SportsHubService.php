@@ -31,10 +31,15 @@ class SportsHubService
 
         $stats = $this->safeStats($event);
         $h2h = $hasTeams ? $this->headToHead($event) : [];
+        $h2hSummary = $hasTeams ? $this->headToHeadSummary($h2h, (string) $event->home_team) : null;
         $form = $hasTeams ? [
             'home' => $this->teamForm($event->home_team ?? '', $event->id),
             'away' => $this->teamForm($event->away_team ?? '', $event->id),
         ] : ['home' => [], 'away' => []];
+        $splits = $hasTeams ? [
+            'home' => $this->teamSplits((string) $event->home_team, $event->id, $event->sport_slug),
+            'away' => $this->teamSplits((string) $event->away_team, $event->id, $event->sport_slug),
+        ] : ['home' => null, 'away' => null];
 
         $leaderboard = $event->sport_slug === 'golf'
             ? $this->externalStats->golfLeaderboard($event)
@@ -49,7 +54,9 @@ class SportsHubService
             'mode' => $mode,
             'live' => $stats,
             'h2h' => $h2h,
+            'h2h_summary' => $h2hSummary,
             'form' => $form,
+            'splits' => $splits,
             'standings' => $stats['table'] ?? $this->leagueTableSnippet($event),
             'leaderboard' => $leaderboard,
             'sets' => $sets,
@@ -193,9 +200,12 @@ class SportsHubService
             ->all();
 
         $form = $this->teamForm($canonicalName);
+        $splits = $this->teamSplits($canonicalName, null, is_string($profile['sport_slug'] ?? null) ? $profile['sport_slug'] : null);
         $standings = $this->teamStandings($canonicalName);
 
         $roster = [];
+        $news = [];
+        $espnPath = null;
         if (($profile['kind'] ?? 'team') === 'team') {
             $teamDbId = $profile['sportsdb_team_id'] ?? null;
             $sportsDbRoster = is_int($teamDbId) && $teamDbId > 0
@@ -205,6 +215,9 @@ class SportsHubService
             $roster = $espnPath !== null && $canonicalName !== ''
                 ? $this->externalStats->augmentedRoster($espnPath, $canonicalName, $sportsDbRoster)
                 : $sportsDbRoster;
+            if ($espnPath !== null) {
+                $news = $this->externalStats->news($espnPath, 6);
+            }
 
             // Augment team fixtures & results from ESPN schedule (and SportsDB fallback) when local DB is sparse.
             if ($espnPath !== null && $canonicalName !== '') {
@@ -234,10 +247,227 @@ class SportsHubService
             'profile' => $profile,
             'standings' => $standings,
             'form' => $form,
+            'season_splits' => $splits,
+            'news' => $news,
             'upcoming' => $upcoming,
             'results' => $results,
             'roster' => $roster,
             'player_stats' => $playerStats,
+        ];
+    }
+
+    /**
+     * Merged Following feed across all of the user's favorited teams & competitions.
+     *
+     * @return array{live: list<array<string, mixed>>, upcoming: list<array<string, mixed>>, recent: list<array<string, mixed>>}
+     */
+    public function followingFeed(int $userId): array
+    {
+        $favorites = \App\Models\Sports\SportsFavorite::query()
+            ->where('user_id', $userId)
+            ->get();
+
+        if ($favorites->isEmpty()) {
+            return ['live' => [], 'upcoming' => [], 'recent' => []];
+        }
+
+        $teamNames = $favorites->where('kind', 'team')->pluck('name')->map(fn ($n) => trim((string) $n))->filter()->values()->all();
+        $leagueNames = $favorites->where('kind', 'league')->pluck('name')->map(fn ($n) => trim((string) $n))->filter()->values()->all();
+
+        $events = SportsEvent::query()
+            ->with('league')
+            ->where(function ($q) use ($teamNames, $leagueNames): void {
+                if ($teamNames !== []) {
+                    $q->orWhereIn('home_team', $teamNames)
+                        ->orWhereIn('away_team', $teamNames);
+                }
+                if ($leagueNames !== []) {
+                    $q->orWhereIn('league_name', $leagueNames);
+                }
+            })
+            ->where(function ($q): void {
+                $q->where('is_live', true)
+                    ->orWhereBetween('starts_at', [now()->subDays(30), now()->addDays(60)]);
+            })
+            ->orderBy('starts_at')
+            ->limit(150)
+            ->get();
+
+        $now = now();
+        $live = $events->filter(fn (SportsEvent $e): bool => (bool) $e->is_live)
+            ->map(fn (SportsEvent $e): array => $this->serializeEvent($e))
+            ->values()
+            ->all();
+
+        $upcoming = $events->filter(fn (SportsEvent $e): bool => ! $e->is_live && $e->starts_at !== null && $e->starts_at->gte($now->copy()->subMinutes(10)))
+            ->sortBy('starts_at')
+            ->take(50)
+            ->map(fn (SportsEvent $e): array => $this->serializeEvent($e))
+            ->values()
+            ->all();
+
+        $recent = $events->filter(fn (SportsEvent $e): bool => ! $e->is_live && ($e->home_score !== null || ($e->starts_at !== null && $e->starts_at->lt($now->copy()->subHours(2)))))
+            ->sortByDesc('starts_at')
+            ->take(25)
+            ->map(fn (SportsEvent $e): array => $this->serializeEvent($e))
+            ->values()
+            ->all();
+
+        return [
+            'live' => $live,
+            'upcoming' => $upcoming,
+            'recent' => $recent,
+        ];
+    }
+
+    /**
+     * @param  list<array<string, mixed>>  $h2h
+     * @return array{played: int, home_wins: int, draws: int, away_wins: int, avg_goals: float}
+     */
+    private function headToHeadSummary(array $h2h, string $homeTeam): array
+    {
+        $homeWins = 0;
+        $draws = 0;
+        $awayWins = 0;
+        $totalGoals = 0;
+        $played = 0;
+
+        foreach ($h2h as $e) {
+            $hs = $e['home_score'] ?? null;
+            $as = $e['away_score'] ?? null;
+            if (! is_numeric($hs) || ! is_numeric($as)) {
+                continue;
+            }
+            $played++;
+            $hs = (int) $hs;
+            $as = (int) $as;
+            $totalGoals += $hs + $as;
+            $isRefHome = strcasecmp((string) ($e['home_team'] ?? ''), $homeTeam) === 0;
+            $refScore = $isRefHome ? $hs : $as;
+            $oppScore = $isRefHome ? $as : $hs;
+            if ($refScore > $oppScore) {
+                $homeWins++;
+            } elseif ($refScore < $oppScore) {
+                $awayWins++;
+            } else {
+                $draws++;
+            }
+        }
+
+        return [
+            'played' => $played,
+            'home_wins' => $homeWins,
+            'draws' => $draws,
+            'away_wins' => $awayWins,
+            'avg_goals' => $played > 0 ? round($totalGoals / $played, 2) : 0.0,
+        ];
+    }
+
+    /**
+     * Compute season/recent splits from completed local events.
+     *
+     * @return array<string, mixed>|null
+     */
+    private function teamSplits(string $teamName, ?int $excludeEventId = null, ?string $sportSlug = null): ?array
+    {
+        if (trim($teamName) === '') {
+            return null;
+        }
+
+        $query = SportsEvent::query()
+            ->whereNotNull('home_score')
+            ->whereNotNull('away_score')
+            ->where('is_live', false)
+            ->when($sportSlug !== null && $sportSlug !== '', fn ($q) => $q->where('sport_slug', strtolower($sportSlug)))
+            ->where(function ($q) use ($teamName): void {
+                $q->where('home_team', $teamName)
+                    ->orWhere('away_team', $teamName);
+            });
+
+        if ($excludeEventId !== null) {
+            $query->where('id', '!=', $excludeEventId);
+        }
+
+        $matches = $query->orderByDesc('starts_at')->limit(30)->get();
+        if ($matches->isEmpty()) {
+            return null;
+        }
+
+        $overall = ['played' => 0, 'wins' => 0, 'draws' => 0, 'losses' => 0, 'gf' => 0, 'ga' => 0, 'clean_sheets' => 0];
+        $home = ['played' => 0, 'wins' => 0, 'draws' => 0, 'losses' => 0];
+        $away = ['played' => 0, 'wins' => 0, 'draws' => 0, 'losses' => 0];
+        $results = [];
+
+        foreach ($matches as $e) {
+            $isHome = strcasecmp((string) $e->home_team, $teamName) === 0;
+            $own = $isHome ? (int) $e->home_score : (int) $e->away_score;
+            $opp = $isHome ? (int) $e->away_score : (int) $e->home_score;
+            $bucket = $isHome ? 'home' : 'away';
+
+            $overall['played']++;
+            $overall['gf'] += $own;
+            $overall['ga'] += $opp;
+            if ($opp === 0) {
+                $overall['clean_sheets']++;
+            }
+
+            if ($bucket === 'home') {
+                $home['played']++;
+            } else {
+                $away['played']++;
+            }
+
+            if ($own > $opp) {
+                $overall['wins']++;
+                if ($bucket === 'home') {
+                    $home['wins']++;
+                } else {
+                    $away['wins']++;
+                }
+                $results[] = 'W';
+            } elseif ($own < $opp) {
+                $overall['losses']++;
+                if ($bucket === 'home') {
+                    $home['losses']++;
+                } else {
+                    $away['losses']++;
+                }
+                $results[] = 'L';
+            } else {
+                $overall['draws']++;
+                if ($bucket === 'home') {
+                    $home['draws']++;
+                } else {
+                    $away['draws']++;
+                }
+                $results[] = 'D';
+            }
+        }
+
+        $streakChar = $results[0] ?? null;
+        $streakCount = 0;
+        if ($streakChar !== null) {
+            foreach ($results as $r) {
+                if ($r !== $streakChar) {
+                    break;
+                }
+                $streakCount++;
+            }
+        }
+
+        return [
+            'played' => $overall['played'],
+            'wins' => $overall['wins'],
+            'draws' => $overall['draws'],
+            'losses' => $overall['losses'],
+            'gf' => $overall['gf'],
+            'ga' => $overall['ga'],
+            'avg_gf' => round($overall['gf'] / $overall['played'], 2),
+            'avg_ga' => round($overall['ga'] / $overall['played'], 2),
+            'clean_sheets' => $overall['clean_sheets'],
+            'streak' => $streakChar !== null ? "{$streakChar}{$streakCount}" : null,
+            'home' => $home,
+            'away' => $away,
         ];
     }
 

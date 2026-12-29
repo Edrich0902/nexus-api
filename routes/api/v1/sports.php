@@ -23,6 +23,8 @@ Route::prefix('sports')->middleware('auth:sanctum')->group(function (): void {
 
     Route::get('/favorites', [SportsFavoriteController::class, 'index'])
         ->middleware('throttle:sports-read');
+    Route::get('/following/feed', [SportsHubController::class, 'followingFeed'])
+        ->middleware('throttle:sports-read');
     Route::post('/favorites', [SportsFavoriteController::class, 'store'])
         ->middleware('throttle:sports-read');
     Route::delete('/favorites/{favorite}', [SportsFavoriteController::class, 'destroy'])
