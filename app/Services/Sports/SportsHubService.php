@@ -165,6 +165,7 @@ class SportsHubService
         if ($localEvents->isEmpty() && $canonicalName !== '') {
             $localEvents = SportsEvent::query()
                 ->with('league')
+                ->when($sportHint !== null, fn ($q) => $q->where('sport_slug', strtolower($sportHint)))
                 ->where(function ($q) use ($canonicalName): void {
                     $q->where('home_team', $canonicalName)
                         ->orWhere('away_team', $canonicalName);
