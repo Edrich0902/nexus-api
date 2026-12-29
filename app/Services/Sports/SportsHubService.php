@@ -141,7 +141,7 @@ class SportsHubService
      *
      * @return array<string, mixed>
      */
-    public function teamDetail(string $slug): array
+    public function teamDetail(string $slug, ?string $sportHint = null): array
     {
         $decoded = trim(urldecode($slug));
         $isNumeric = ctype_digit($decoded);
@@ -150,6 +150,7 @@ class SportsHubService
             ? collect()
             : SportsEvent::query()
                 ->with('league')
+                ->when($sportHint !== null, fn ($q) => $q->where('sport_slug', strtolower($sportHint)))
                 ->where(function ($q) use ($decoded): void {
                     $q->where('home_team', $decoded)
                         ->orWhere('away_team', $decoded);
@@ -158,12 +159,13 @@ class SportsHubService
                 ->limit(40)
                 ->get();
 
-        $profile = $this->resolveProfile($decoded, $isNumeric, $localEvents);
+        $profile = $this->resolveProfile($decoded, $isNumeric, $localEvents, $sportHint);
         $canonicalName = (string) ($profile['name'] ?? $decoded);
 
         if ($localEvents->isEmpty() && $canonicalName !== '') {
             $localEvents = SportsEvent::query()
                 ->with('league')
+                ->when($sportHint !== null, fn ($q) => $q->where('sport_slug', strtolower($sportHint)))
                 ->where(function ($q) use ($canonicalName): void {
                     $q->where('home_team', $canonicalName)
                         ->orWhere('away_team', $canonicalName);
@@ -502,16 +504,17 @@ class SportsHubService
      * @param  Collection<int, SportsEvent>  $localEvents
      * @return array<string, mixed>
      */
-    private function resolveProfile(string $query, bool $isNumeric, Collection $localEvents): array
+    private function resolveProfile(string $query, bool $isNumeric, Collection $localEvents, ?string $sportHint = null): array
     {
         $first = $localEvents->first();
         $isHome = $first && strcasecmp((string) $first->home_team, $query) === 0;
         $fallbackBadge = $first ? ($isHome ? $first->home_badge_url : $first->away_badge_url) : null;
-        $fallbackSport = $first?->sport_slug;
+        $fallbackSport = $first?->sport_slug ?? ($sportHint !== null ? strtolower($sportHint) : null);
         $fallbackLeague = $first?->league_name ?? $first?->league?->name;
         $fallbackLeagueId = $first?->sports_league_id;
 
-        $cacheKey = 'sports:team:profile:'.($isNumeric ? 'id:' : 'q:').md5(mb_strtolower($query));
+        $sportKey = $fallbackSport !== null ? ':'.$fallbackSport : '';
+        $cacheKey = 'sports:team:profile:'.($isNumeric ? 'id:' : 'q:').md5(mb_strtolower($query).$sportKey);
         $external = Cache::remember($cacheKey, 43200, function () use ($query, $isNumeric, $fallbackSport): ?array {
             try {
                 if ($isNumeric) {
@@ -532,6 +535,26 @@ class SportsHubService
                 }
 
                 $teams = $this->sportsDb->searchTeams($query);
+                if ($fallbackSport !== null) {
+                    $target = strtolower($fallbackSport) === 'football' ? 'soccer' : strtolower($fallbackSport);
+                    foreach ($teams as $t) {
+                        $ts = strtolower((string) ($t['strSport'] ?? ''));
+                        if ($ts !== '' && (str_contains($ts, $target) || str_contains($target, $ts))) {
+                            return ['kind' => 'team', 'data' => $t];
+                        }
+                    }
+
+                    // For rugby national sides (e.g. "France", "Ireland"), retry with " Rugby".
+                    if ($target === 'rugby' && ! str_contains(strtolower($query), 'rugby')) {
+                        $rugbyTeams = $this->sportsDb->searchTeams("{$query} Rugby");
+                        foreach ($rugbyTeams as $t) {
+                            $ts = strtolower((string) ($t['strSport'] ?? ''));
+                            if ($ts !== '' && str_contains($ts, 'rugby')) {
+                                return ['kind' => 'team', 'data' => $t];
+                            }
+                        }
+                    }
+                }
                 if (isset($teams[0])) {
                     return ['kind' => 'team', 'data' => $teams[0]];
                 }
