@@ -235,6 +235,9 @@ class SportsHubService
                 $upcoming = $this->mergeScheduleLists($upcoming, $sdbSched['upcoming'], ascending: true);
                 $results = $this->mergeScheduleLists($results, $sdbSched['results'], ascending: false);
             }
+            if ($splits === null && $results !== []) {
+                $splits = $this->computeSplitsFromArray($results, $canonicalName);
+            }
         }
 
         $playerStats = [];
@@ -268,7 +271,7 @@ class SportsHubService
             ->get();
 
         if ($favorites->isEmpty()) {
-            return ['live' => [], 'upcoming' => [], 'recent' => []];
+            return ['live' => [], 'upcoming' => [], 'recent' => [], 'news' => []];
         }
 
         $teamNames = $favorites->where('kind', 'team')->pluck('name')->map(fn ($n) => trim((string) $n))->filter()->values()->all();
@@ -313,10 +316,146 @@ class SportsHubService
             ->values()
             ->all();
 
+        $news = $this->followingNews($favorites);
+
         return [
             'live' => $live,
             'upcoming' => $upcoming,
             'recent' => $recent,
+            'news' => $news,
+        ];
+    }
+
+    /**
+     * Aggregate latest ESPN news across the user's followed sports/competitions.
+     *
+     * @param  Collection<int, \App\Models\Sports\SportsFavorite>  $favorites
+     * @return list<array{headline: string, description: ?string, url: ?string, image_url: ?string, published_at: ?string, source: string}>
+     */
+    private function followingNews(Collection $favorites): array
+    {
+        $paths = [];
+        foreach ($favorites as $fav) {
+            $slug = strtolower((string) $fav->sport_slug);
+            $path = match ($slug) {
+                'football', 'soccer' => 'soccer/eng.1',
+                'rugby' => 'rugby/267979',
+                'golf' => 'golf/pga',
+                'tennis' => 'tennis/atp',
+                default => null,
+            };
+            if ($path !== null) {
+                $paths[$path] = true;
+            }
+        }
+
+        $seen = [];
+        $items = [];
+        foreach (array_keys($paths) as $path) {
+            foreach ($this->externalStats->news($path, 6) as $article) {
+                $key = $article['url'] ?? $article['headline'];
+                if (isset($seen[$key])) {
+                    continue;
+                }
+                $seen[$key] = true;
+                $items[] = $article;
+            }
+        }
+
+        usort($items, fn (array $a, array $b): int => strcmp((string) ($b['published_at'] ?? ''), (string) ($a['published_at'] ?? '')));
+
+        return array_slice($items, 0, 12);
+    }
+
+    /**
+     * Fallback splits calculator over already-merged result arrays (when local DB is sparse).
+     *
+     * @param  list<array<string, mixed>>  $results
+     * @return array<string, mixed>|null
+     */
+    private function computeSplitsFromArray(array $results, string $teamName): ?array
+    {
+        $overall = ['played' => 0, 'wins' => 0, 'draws' => 0, 'losses' => 0, 'gf' => 0, 'ga' => 0, 'clean_sheets' => 0];
+        $home = ['played' => 0, 'wins' => 0, 'draws' => 0, 'losses' => 0];
+        $away = ['played' => 0, 'wins' => 0, 'draws' => 0, 'losses' => 0];
+        $form = [];
+        $normTarget = $this->normTeam($teamName);
+
+        foreach ($results as $e) {
+            $hs = $e['home_score'] ?? null;
+            $as = $e['away_score'] ?? null;
+            if (! is_numeric($hs) || ! is_numeric($as)) {
+                continue;
+            }
+            $isHome = $this->normTeam((string) ($e['home_team'] ?? '')) === $normTarget;
+            $own = $isHome ? (int) $hs : (int) $as;
+            $opp = $isHome ? (int) $as : (int) $hs;
+            $overall['played']++;
+            $overall['gf'] += $own;
+            $overall['ga'] += $opp;
+            if ($opp === 0) {
+                $overall['clean_sheets']++;
+            }
+            if ($isHome) {
+                $home['played']++;
+            } else {
+                $away['played']++;
+            }
+            if ($own > $opp) {
+                $overall['wins']++;
+                if ($isHome) {
+                    $home['wins']++;
+                } else {
+                    $away['wins']++;
+                }
+                $form[] = 'W';
+            } elseif ($own < $opp) {
+                $overall['losses']++;
+                if ($isHome) {
+                    $home['losses']++;
+                } else {
+                    $away['losses']++;
+                }
+                $form[] = 'L';
+            } else {
+                $overall['draws']++;
+                if ($isHome) {
+                    $home['draws']++;
+                } else {
+                    $away['draws']++;
+                }
+                $form[] = 'D';
+            }
+        }
+
+        if ($overall['played'] === 0) {
+            return null;
+        }
+
+        $streakChar = $form[0] ?? null;
+        $streakCount = 0;
+        if ($streakChar !== null) {
+            foreach ($form as $r) {
+                if ($r !== $streakChar) {
+                    break;
+                }
+                $streakCount++;
+            }
+        }
+
+        return [
+            'played' => $overall['played'],
+            'wins' => $overall['wins'],
+            'draws' => $overall['draws'],
+            'losses' => $overall['losses'],
+            'gf' => $overall['gf'],
+            'ga' => $overall['ga'],
+            'avg_gf' => round($overall['gf'] / $overall['played'], 2),
+            'avg_ga' => round($overall['ga'] / $overall['played'], 2),
+            'clean_sheets' => $overall['clean_sheets'],
+            'streak' => $streakChar !== null ? "{$streakChar}{$streakCount}" : null,
+            'home' => $home,
+            'away' => $away,
         ];
     }
 
