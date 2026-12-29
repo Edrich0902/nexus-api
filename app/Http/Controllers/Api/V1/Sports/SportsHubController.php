@@ -23,9 +23,12 @@ class SportsHubController extends Controller
         return response()->json(['data' => $this->hub->leagueDetail($id)]);
     }
 
-    public function teamDetail(string $slug): JsonResponse
+    public function teamDetail(Request $request, string $slug): JsonResponse
     {
-        return response()->json(['data' => $this->hub->teamDetail($slug)]);
+        $sport = $request->query('sport');
+        $sportHint = is_string($sport) && trim($sport) !== '' ? trim($sport) : null;
+
+        return response()->json(['data' => $this->hub->teamDetail($slug, $sportHint)]);
     }
 
     public function search(Request $request): JsonResponse
