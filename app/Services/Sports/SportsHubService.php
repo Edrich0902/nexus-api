@@ -235,7 +235,7 @@ class SportsHubService
                 $upcoming = $this->mergeScheduleLists($upcoming, $sdbSched['upcoming'], ascending: true);
                 $results = $this->mergeScheduleLists($results, $sdbSched['results'], ascending: false);
             }
-            if ($splits === null && $results !== []) {
+            if ($results !== [] && ($splits === null || count($results) > ($splits['played'] ?? 0))) {
                 $splits = $this->computeSplitsFromArray($results, $canonicalName);
             }
         }
@@ -276,6 +276,10 @@ class SportsHubService
 
         $teamNames = $favorites->where('kind', 'team')->pluck('name')->map(fn ($n) => trim((string) $n))->filter()->values()->all();
         $leagueNames = $favorites->where('kind', 'league')->pluck('name')->map(fn ($n) => trim((string) $n))->filter()->values()->all();
+
+        if ($teamNames === [] && $leagueNames === []) {
+            return ['live' => [], 'upcoming' => [], 'recent' => [], 'news' => []];
+        }
 
         $events = SportsEvent::query()
             ->with('league')
