@@ -265,6 +265,13 @@ return [
                 ['id' => 4560, 'name' => 'Hockey World Cup'],
                 ['id' => 4585, 'name' => 'Olympics Field Hockey'],
             ],
+            'cricket' => [
+                ['id' => 4460, 'name' => 'Indian Premier League'],
+                ['id' => 4461, 'name' => 'ICC Cricket World Cup'],
+                ['id' => 4462, 'name' => 'ICC T20 World Cup'],
+                ['id' => 4463, 'name' => 'Big Bash League'],
+                ['id' => 5255, 'name' => 'SA20'],
+            ],
         ],
         'major_keywords' => [
             'tennis' => [
@@ -293,6 +300,7 @@ return [
             'golf' => 'Golf',
             'darts' => 'Darts',
             'field-hockey' => 'Field Hockey',
+            'cricket' => 'Cricket',
         ],
         /*
          * Optional ESPN keyless scoreboard paths keyed by TheSportsDB league ID
@@ -322,6 +330,12 @@ return [
             // Golf
             4425 => 'golf/pga',
             4426 => 'golf/eur',
+            // Cricket
+            4460 => 'cricket/8048',
+            4461 => 'cricket/8039',
+            4462 => 'cricket/8604',
+            4463 => 'cricket/8044',
+            5255 => 'cricket/8055',
         ],
         /*
          * Sync jobs stay micro-batched — free SportsDB + small Docker workers
@@ -346,6 +360,7 @@ return [
                 'tennis' => 2,
                 'darts' => 1,
                 'field-hockey' => 1,
+                'cricket' => 2,
             ],
         ],
     ],

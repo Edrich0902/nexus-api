@@ -342,6 +342,7 @@ class SportsHubService
                 'rugby' => ['rugby/164205', 'rugby/244293', 'rugby/180659'],
                 'golf' => ['golf/pga'],
                 'tennis' => ['tennis/atp'],
+                'cricket' => ['cricket/8048', 'cricket/8037'],
                 default => [],
             };
             foreach ($mapped as $path) {

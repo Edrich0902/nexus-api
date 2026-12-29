@@ -45,10 +45,10 @@ Route::prefix('sports')->middleware('auth:sanctum')->group(function (): void {
         ->middleware('throttle:sports-read');
 
     Route::get('/{sport}', [SportsController::class, 'sport'])
-        ->where('sport', 'football|tennis|rugby|golf|darts|field-hockey')
+        ->where('sport', 'football|tennis|rugby|golf|darts|field-hockey|cricket')
         ->middleware('throttle:sports-read');
 
     Route::get('/{sport}/events', [SportsController::class, 'events'])
-        ->where('sport', 'football|tennis|rugby|golf|darts|field-hockey')
+        ->where('sport', 'football|tennis|rugby|golf|darts|field-hockey|cricket')
         ->middleware('throttle:sports-read');
 });
